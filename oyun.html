@@ -10581,7 +10581,7 @@ const Gorevler = (() => {
     document.body.appendChild(panel);
     const style = document.createElement('style');
     style.textContent =
-        '#ssRaceHud{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:880;width:min(430px,92vw);box-sizing:border-box;padding:10px 14px;background:rgba(8,12,20,.88);border:1px solid rgba(255,255,255,.18);border-top:3px solid #ffb52e;border-radius:9px;color:#fff;text-align:center;font:13px/1.4 Segoe UI,sans-serif;pointer-events:auto}' +
+        '#ssRaceHud{position:fixed;top:125px;left:50%;transform:translateX(-50%);z-index:880;width:min(430px,92vw);box-sizing:border-box;padding:10px 14px;background:rgba(8,12,20,.88);border:1px solid rgba(255,255,255,.18);border-top:3px solid #ffb52e;border-radius:9px;color:#fff;text-align:center;font:13px/1.4 Segoe UI,sans-serif;pointer-events:auto}' +
         '#ssRaceHud b{font-size:15px;letter-spacing:1px}' +
         '#ssRaceHud .ssRaceTrack{height:7px;background:rgba(255,255,255,.16);border-radius:8px;overflow:hidden;margin:7px 0}' +
         '#ssRaceHud .ssRaceTrack i{display:block;height:100%;background:linear-gradient(90deg,#ff9100,#ffe082)}' +
@@ -10607,6 +10607,7 @@ const Gorevler = (() => {
 
     let race = null;
     let lastSend = 0;
+    let lastHudRender = 0;
     let lastLobbyRefresh = 0;
     let gateStart = null;
     let gateFinish = null;
@@ -10668,6 +10669,8 @@ const Gorevler = (() => {
     }
     function renderHud() {
         if (!race) { panel.style.display = 'none'; return; }
+        if (Date.now() - lastHudRender < 180) return;
+        lastHudRender = Date.now();
         panel.style.display = 'block';
         const local = benimOyuncum();
         const now = Date.now();
