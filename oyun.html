@@ -4905,6 +4905,15 @@ const OzelArabalar = (() => {
         const aracFullMu = i => Object.values(kayit.aracSeviyeleri[i]).every(s => s >= YUKSELTME_FIYATLARI.length);
         // Bir araç ancak bir alt seviyedeki araç alınmış ve tüm yükseltmeleri full ise satın alınabilir
         const aracKilitliMi = i => i > 0 && !kayit.alinanArabalar.includes(i) && !(kayit.alinanArabalar.includes(i - 1) && aracFullMu(i - 1));
+        // Araca özel camber (derece, eksi: tekerin üstü içeri) ve süspansiyon ayarı
+        const AYARLAR = [
+            { ad: 'camberOn', baslik: 'Ön camber', enAz: -12, enCok: 4, adim: 0.5, ilk: 0, birim: '°' },
+            { ad: 'camberArka', baslik: 'Arka camber', enAz: -12, enCok: 4, adim: 0.5, ilk: 0, birim: '°' },
+            { ad: 'yukseklik', baslik: 'Süspansiyon yüksekliği', enAz: -12, enCok: 15, adim: 1, ilk: 0, birim: ' cm' },
+            { ad: 'sertlik', baslik: 'Süspansiyon sertliği', enAz: 50, enCok: 200, adim: 10, ilk: 100, birim: '%' }
+        ];
+        const ayarTemizle = a => Object.fromEntries(AYARLAR.map(t =>
+            [t.ad, a && Number.isFinite(a[t.ad]) ? Math.max(t.enAz, Math.min(t.enCok, a[t.ad])) : t.ilk]));
         function varsayilanKayit() {
             return { para: 0, rekor: 0, kacis: 0, renk: 0, alinanRenkler: [0], araba: 0, alinanArabalar: [0], seviyeler: { motor: 0, hizlanma: 0, nitro: 0, zirh: 0 }, teslimat: 0, radar: {}, cantalar: [], parcalar: [] };
         }
@@ -4937,6 +4946,9 @@ const OzelArabalar = (() => {
             if (!k.aracSeviyeleri) k.aracSeviyeleri = ARABALAR.map(bosSeviye);
             k.seviyeler = k.aracSeviyeleri[k.araba];
             if (!k.gorunum) k.gorunum = ARABALAR.map(bosGorunum);
+            let eskiAyar = [];
+            try { eskiAyar = JSON.parse(localStorage.getItem(KAYIT_ANAHTARI) || 'null').ayar || []; } catch (e) {}
+            k.ayar = ARABALAR.map((_, i) => ayarTemizle(eskiAyar[i]));
             return k;
         }
         const kayit = kayitYukle();
@@ -5275,6 +5287,24 @@ const OzelArabalar = (() => {
             }
         }
 
+        // Camber tekerleği eğer; yükseklik yalnızca gövdeyi indirip kaldırır
+        function ayarUygula(tekerListesi, govdeYeri, ayar, tabanY) {
+            for (const t of tekerListesi) {
+                const c = THREE.MathUtils.degToRad(t.z > 0 ? ayar.camberOn : ayar.camberArka);
+                t.pivot.rotation.z = t.x > 0 ? -c : c;
+            }
+            govdeYeri.position.y = tabanY + ayar.yukseklik / 100;
+        }
+        const oyuncuAyari = () => ayarUygula(ozelAraba.tekerlekler, kasaIc, kayit.ayar[kayit.araba], -KASA_Y);
+        function ayarDegistir(ad, deger) {
+            const a = kayit.ayar[kayit.araba];
+            a[ad] = deger;
+            kayit.ayar[kayit.araba] = ayarTemizle(a);
+            oyuncuAyari();
+            if (vitrin.aktif && vitrin.parcalar) ayarUygula(vitrin.parcalar.tekerListesi, vitrin.parcalar.kasaG, kayit.ayar[kayit.araba], 0);
+            kayitKaydet();
+        }
+
         function oyuncuGorunumu() {
             const i = kayit.araba;
             gorunumUygula(ozelAraba.govde, kasaIc, carGroup, ozelAraba.tekerlekler, i, kayit.gorunum[i], boyaMat);
@@ -5317,6 +5347,7 @@ const OzelArabalar = (() => {
             oyuncuGolgesi.scale.set(veri ? veri.golge[0] / 2.5 : 1, veri ? veri.golge[1] / 5.4 : 1, 1);
             izSeritleri.forEach(s => { s.noktalar = []; s.m.visible = false; s.kopuk = true; });
             oyuncuGorunumu();
+            oyuncuAyari();
         }
 
         // ---------------- Vitrin (garajdaki döner platform) ----------------
@@ -5531,14 +5562,17 @@ const OzelArabalar = (() => {
                 if (vitrin.grup) vitrinSahne.remove(vitrin.grup);
                 const grup = new THREE.Group();
                 const { govde, tekerlekler: tekerListesi } = arabaKur(i);
-                grup.add(govde, ...tekerListesi.map(t => t.pivot));
+                const kasaG = new THREE.Group();
+                kasaG.add(govde);
+                grup.add(kasaG, ...tekerListesi.map(t => t.pivot));
                 golgeEkle(grup, 2.9, 5.6);
                 vitrinSahne.add(grup);
                 vitrin.grup = grup;
                 vitrin.arac = i;
-                vitrin.parcalar = { govde, tekerListesi };
+                vitrin.parcalar = { govde, tekerListesi, kasaG };
             }
-            gorunumUygula(vitrin.parcalar.govde, vitrin.grup, vitrin.grup, vitrin.parcalar.tekerListesi, i, gorunum, boyaMat);
+            gorunumUygula(vitrin.parcalar.govde, vitrin.parcalar.kasaG, vitrin.grup, vitrin.parcalar.tekerListesi, i, gorunum, boyaMat);
+            ayarUygula(vitrin.parcalar.tekerListesi, vitrin.parcalar.kasaG, kayit.ayar[i], 0);
         }
         function vitrinKapat() { vitrin.aktif = false; renkUygula(); }
 
@@ -6292,6 +6326,44 @@ const OzelArabalar = (() => {
             return { kaydi: temas, eksen: null };
         }
 
+        // Kavşağa sırayla girilir. Aynı yönden gelenler ve karşılıklı düz geçenler birlikte geçebilir.
+        const kavsaktakiler = new Map();
+        function kavsakUyumlu(a, b) {
+            if (a.yon === b.yon) return true;
+            const [ax, az] = YONLER[a.yon], [bx, bz] = YONLER[b.yon];
+            return a.duz && b.duz && ax === -bx && az === -bz;
+        }
+        function kavsaklariGuncelle() {
+            kavsaktakiler.clear();
+            for (const v of trafik) {
+                const k = v.kavsak;
+                if (!k) continue;
+                const uzak = Math.hypot(v.grup.position.x - k.i * ARALIK, v.grup.position.z - k.j * ARALIK);
+                const yaklasiyor = v.asama === 'giris' && v.i === k.i && v.j === k.j;
+                if (v.kukla || v.kovaliyor || v.donus || uzak > (yaklasiyor ? 30 : 10 + v.L / 2)) { v.kavsak = null; continue; }
+                const anahtar = k.i + ',' + k.j;
+                if (!kavsaktakiler.has(anahtar)) kavsaktakiler.set(anahtar, []);
+                kavsaktakiler.get(anahtar).push(k);
+            }
+        }
+        // Dönen değer: bu araç için hız sınırı
+        function kavsakHizSiniri(v, mesafe, delta) {
+            if (v.asama !== 'giris' || v.kavsak && v.kavsak.i === v.i && v.kavsak.j === v.j) return Infinity;
+            const dur = Math.max(2.5, v.L / 2);              // burun kavşağa taşmadan beklenecek uzaklık
+            if (mesafe > dur + 14) return Infinity;
+            const anahtar = v.i + ',' + v.j;
+            const istek = { i: v.i, j: v.j, yon: v.yon, duz: v.sonraki === v.yon };
+            const icerde = kavsaktakiler.get(anahtar) || [];
+            v.kavsakBekleme = v.hiz < 0.5 ? (v.kavsakBekleme || 0) + delta : 0;
+            if (icerde.every(o => kavsakUyumlu(o, istek)) || v.kavsakBekleme > 12) {   // uzun beklemede kilitlenmeyi çöz
+                v.kavsak = istek; v.kavsakBekleme = 0;
+                icerde.push(istek);
+                kavsaktakiler.set(anahtar, icerde);
+                return Infinity;
+            }
+            return Math.max(0, (mesafe - dur) * 1.3);
+        }
+
         function trafikGuncelle(delta) {
             takipGuncelle(delta);
 
@@ -6314,6 +6386,7 @@ const OzelArabalar = (() => {
             }
 
             let tasindi = false;
+            kavsaklariGuncelle();
             for (const v of trafik.slice()) {
                 if (oyun.bitti) return;
                 const p = v.grup.position;
@@ -6378,6 +6451,8 @@ const OzelArabalar = (() => {
                 let hedefHiz = v.maxHiz;
                 if (v.asama === 'giris' && v.sonraki !== v.yon && mesafe < 22) hedefHiz = Math.min(hedefHiz, 5);
                 if (v.asama === 'cikis' && Math.abs(fark) > 0.2) hedefHiz = Math.min(hedefHiz, 5);
+
+                hedefHiz = Math.min(hedefHiz, kavsakHizSiniri(v, mesafe, delta));
 
                 const fx = Math.sin(v.aci), fz = Math.cos(v.aci);
                 const rx = -fz, rz = fx;
@@ -7164,18 +7239,19 @@ const OzelArabalar = (() => {
             }
 
             const ivme = (speed - oncekiHiz) / Math.max(delta, 0.001);
-            const hedefYatma = THREE.MathUtils.clamp(speed * yawHizi * 0.0016, -0.1, 0.1);
-            const hedefEgilme = THREE.MathUtils.clamp(-ivme * 0.003 * Math.sign(speed || 1), -0.05, 0.08);
+            const sert = kayit.ayar[kayit.araba].sertlik / 100;   // sert yay: az yatar, çabuk toparlar
+            const hedefYatma = THREE.MathUtils.clamp(speed * yawHizi * 0.0016, -0.1, 0.1) / sert;
+            const hedefEgilme = THREE.MathUtils.clamp(-ivme * 0.003 * Math.sign(speed || 1), -0.05, 0.08) / sert;
 
-            yatmaHiz += ((hedefYatma - yatma) * 70 - yatmaHiz * 7) * delta;
+            yatmaHiz += ((hedefYatma - yatma) * 70 * sert - yatmaHiz * 7 * Math.sqrt(sert)) * delta;
             yatma += yatmaHiz * delta;
-            egilmeHiz += ((hedefEgilme - egilme) * 70 - egilmeHiz * 7) * delta;
+            egilmeHiz += ((hedefEgilme - egilme) * 70 * sert - egilmeHiz * 7 * Math.sqrt(sert)) * delta;
             egilme += egilmeHiz * delta;
 
             if (h > 3 && Math.random() < h * 0.004) {
-                ziplamaHiz += (Math.random() - 0.5) * h * 0.012;
+                ziplamaHiz += (Math.random() - 0.5) * h * 0.012 / Math.sqrt(sert);
             }
-            ziplamaHiz += (-ziplama * 90 - ziplamaHiz * 9) * delta;
+            ziplamaHiz += (-ziplama * 90 * sert - ziplamaHiz * 9 * Math.sqrt(sert)) * delta;
             ziplama += ziplamaHiz * delta;
 
             kasa.position.y = KASA_Y + ziplama - Math.abs(yatma) * 0.3;
@@ -8775,6 +8851,7 @@ const Gorevler = (() => {
                 <button data-s="renk">Renk</button>
                 <button data-s="gorunus">Görünüş</button>
                 <button data-s="guc">Yükseltme</button>
+                <button data-s="ayar">Ayar</button>
             </div>
             <div class="bolum" data-s="arabalar">
                 <div id="arabaListe"></div>
@@ -8784,6 +8861,7 @@ const Gorevler = (() => {
             <div class="bolum" data-s="renk"><div class="renkler" id="renkSecim"></div></div>
             <div class="bolum" data-s="gorunus"><div id="gorunusListe"></div></div>
             <div class="bolum" data-s="guc"><div id="yukseltmeler"></div></div>
+            <div class="bolum" data-s="ayar"><div id="ayarListe"></div></div>
             <div id="denemeKutu"></div>
             <button class="buton ana geri">GERİ</button>
         </div>
@@ -9007,6 +9085,33 @@ const Gorevler = (() => {
         };
     }
 
+    function ayarlariCiz() {
+        const kutu = document.getElementById('ayarListe');
+        kutu.innerHTML = `<p><b>${araba().ad}</b> süspansiyon ayarı</p>`;
+        for (const t of AYARLAR) {
+            const satir = document.createElement('label');
+            satir.style.cssText = 'display:block;margin:10px 0;text-align:left';
+            const ust = document.createElement('span');
+            ust.style.cssText = 'display:flex;justify-content:space-between';
+            const deger = document.createElement('b');
+            const yaz = () => { deger.textContent = kayit.ayar[kayit.araba][t.ad] + t.birim; };
+            ust.append(t.baslik, deger);
+            const k = document.createElement('input');
+            k.type = 'range'; k.min = t.enAz; k.max = t.enCok; k.step = t.adim;
+            k.value = kayit.ayar[kayit.araba][t.ad];
+            k.style.width = '100%';
+            k.oninput = () => { ayarDegistir(t.ad, Number(k.value)); yaz(); };
+            yaz();
+            satir.append(ust, k);
+            kutu.appendChild(satir);
+        }
+        const sifirla = document.createElement('button');
+        sifirla.className = 'buton';
+        sifirla.textContent = 'FABRİKA AYARI';
+        sifirla.onclick = () => { AYARLAR.forEach(t => ayarDegistir(t.ad, t.ilk)); ayarlariCiz(); };
+        kutu.appendChild(sifirla);
+    }
+
     function garajiCiz() {
         document.getElementById('garajPara').textContent = `Para: ${para(kayit.para)}`;
         document.querySelectorAll('#sekmeler button').forEach(b => b.classList.toggle('secili', b.dataset.s === sekme));
@@ -9054,6 +9159,7 @@ const Gorevler = (() => {
             });
             gorunus.append(baslik, satir);
         });
+        ayarlariCiz();
         const liste = document.getElementById('yukseltmeler');
         liste.innerHTML = `<p><b>${araba().ad}</b> yükseltmeleri${aracFullMu(kayit.araba) ? ' · FULL ✔' : ''}</p>`;
         for (const ad in YUKSELTMELER) {
