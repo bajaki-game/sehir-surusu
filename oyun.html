@@ -6590,7 +6590,7 @@ const OzelArabalar = (() => {
             ana.gain.value = 0.68;
             ana.connect(ctx.destination);
 
-            // Yumuşak rölanti + devirle yükselen dört silindirli motor harmonikleri.
+            // Rölanti ve devirle yükselen dört silindirli motor harmonikleri.
             const motorBus = ctx.createGain();
             motorBus.gain.value = 0.34;
             const motorFilter = ctx.createBiquadFilter();
@@ -6609,20 +6609,19 @@ const OzelArabalar = (() => {
             motorSaturation.connect(motorFilter);
             motorFilter.connect(ana);
 
-            const motorPartials = [1, 2, 3, 4, 5, 6];
             const motorLevels = [0.55, 0.23, 0.12, 0.065, 0.035, 0.018];
-            const motorOscs = motorPartials.map((partial, i) => {
+            const motorOscs = motorLevels.map((level, i) => {
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
                 osc.type = i === 0 ? 'triangle' : (i === 2 || i === 4 ? 'sawtooth' : 'triangle');
-                gain.gain.value = motorLevels[i];
+                gain.gain.value = level;
                 osc.connect(gain);
                 gain.connect(motorBus);
                 osc.start();
                 return osc;
             });
 
-            // Mekanik titreşim ve emiş sesi için filtrelenmiş düşük seviyeli hava katmanı.
+            // Mekanik titreşim ve emiş sesi.
             const vitesGain = ctx.createGain();
             vitesGain.gain.value = 0.22;
             vitesGain.connect(ana);
@@ -8459,6 +8458,7 @@ const Gorevler = (() => {
     function sesUygula() {
         sesDugumleri.forEach(d => d.gain.value = sesSeviyesi);
     }
+    window.oyunSesVolumuAl = () => sesSeviyesi;
 
     let durduruldu = true;
     let oyunBasladi = false;
