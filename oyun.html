@@ -5625,22 +5625,99 @@ const OzelArabalar = (() => {
             garajDekorAraclari();
             renkUygula(renk);
             vitrin.aktif = true;
+            const sahne = document.getElementById('garajEkran').classList.contains('arabaModu') ? studyoSahne : vitrinSahne;
             if (vitrin.arac !== i) {
-                if (vitrin.grup) vitrinSahne.remove(vitrin.grup);
+                if (vitrin.grup && vitrin.grup.parent) vitrin.grup.parent.remove(vitrin.grup);
                 const grup = new THREE.Group();
                 const { govde, tekerlekler: tekerListesi } = arabaKur(i);
                 const kasaG = new THREE.Group();
                 kasaG.add(govde);
                 grup.add(kasaG, ...tekerListesi.map(t => t.pivot));
                 golgeEkle(grup, 2.9, 5.6);
-                vitrinSahne.add(grup);
+                grup.userData.vitrinArabasi = true;
                 vitrin.grup = grup;
                 vitrin.arac = i;
                 vitrin.parcalar = { govde, tekerListesi, kasaG };
             }
+            sahne.add(vitrin.grup);   // araba hangi sahne açıksa oraya taşınır
             gorunumUygula(vitrin.parcalar.govde, vitrin.parcalar.kasaG, vitrin.grup, vitrin.parcalar.tekerListesi, i, gorunum, boyaMat);
             ayarUygula(vitrin.parcalar.tekerListesi, vitrin.parcalar.kasaG, kayit.ayar[i], 0);
         }
+        // Araba seçme ekranının karanlık stüdyosu
+        const studyoSahne = new THREE.Scene();
+        studyoSahne.background = new THREE.Color(0x050506);
+        studyoSahne.fog = new THREE.Fog(0x050506, 18, 44);
+        if (cevreHaritasi) studyoSahne.environment = cevreHaritasi;
+        studyoSahne.add(new THREE.HemisphereLight(0xffffff, 0x101012, 0.45));
+        [[1.0, 4, 9, 7], [0.5, -8, 4, 2], [0.8, 2, 5, -9]].forEach(([guc, x, y, z]) => {
+            const l = new THREE.DirectionalLight(0xffffff, guc);
+            l.position.set(x, y, z);
+            studyoSahne.add(l);
+        });
+        {
+            const doku = garajDokusu(1024, 1024, (g, w, h) => {
+                g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+                const isik = g.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, w * 0.42);
+                isik.addColorStop(0, '#55555a'); isik.addColorStop(1, 'rgba(0,0,0,0)');
+                g.fillStyle = isik; g.fillRect(0, 0, w, h);
+                for (let i = 0; i < 9000; i++) {
+                    g.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.18)';
+                    g.fillRect(Math.random() * w, Math.random() * h, 3, 3);
+                }
+                // Patinaj izleri
+                g.lineWidth = 9;
+                for (let i = 0; i < 14; i++) {
+                    const x = w * (0.3 + Math.random() * 0.4), y = h * (0.35 + Math.random() * 0.35), yaricap = 60 + Math.random() * 170, a = Math.random() * 6.28;
+                    g.strokeStyle = `rgba(0,0,0,${0.2 + Math.random() * 0.35})`;
+                    for (const ic of [0, 26]) { g.beginPath(); g.arc(x, y, yaricap + ic, a, a + 1 + Math.random() * 3); g.stroke(); }
+                }
+            });
+            const zemin = new THREE.Mesh(new THREE.PlaneGeometry(36, 36), new THREE.MeshBasicMaterial({ map: doku }));
+            zemin.rotation.x = -Math.PI / 2;
+            zemin.position.y = -0.02;
+            studyoSahne.add(zemin);
+        }
+
+        const kucukResimler = new Map();
+        function kucukResim(i) {
+            const anahtar = [i, kayit.renk, kayit.gorunum[i], Object.values(kayit.ayar[i])].join();
+            if (kucukResimler.has(anahtar)) return kucukResimler.get(anahtar);
+            const en = 440, boy = 260;
+            const hedef = new THREE.WebGLRenderTarget(en, boy);
+            hedef.texture.encoding = renderer.outputEncoding;
+            const grup = new THREE.Group(), kasaG = new THREE.Group();
+            const { govde, tekerlekler } = arabaKur(i);
+            kasaG.add(govde);
+            grup.add(kasaG, ...tekerlekler.map(t => t.pivot));
+            renkUygula();
+            gorunumUygula(govde, kasaG, grup, tekerlekler, i, kayit.gorunum[i], boyaMat);
+            ayarUygula(tekerlekler, kasaG, kayit.ayar[i], 0);
+            golgeEkle(grup, 2.9, 5.6);
+            grup.rotation.y = -0.75;
+            const eskiler = studyoSahne.children.filter(c => c.userData.vitrinArabasi);
+            eskiler.forEach(c => { c.visible = false; });
+            studyoSahne.add(grup);
+            const kamera = new THREE.PerspectiveCamera(24, en / boy, 0.1, 100);
+            kamera.position.set(0, 3, 12.5);
+            kamera.lookAt(0, 0.55, 0);
+            renderer.setRenderTarget(hedef);
+            renderer.render(studyoSahne, kamera);
+            const piksel = new Uint8Array(en * boy * 4);
+            renderer.readRenderTargetPixels(hedef, 0, 0, en, boy, piksel);
+            renderer.setRenderTarget(null);
+            studyoSahne.remove(grup);
+            eskiler.forEach(c => { c.visible = true; });
+            hedef.dispose();
+            const tuval = document.createElement('canvas');
+            tuval.width = en; tuval.height = boy;
+            const g = tuval.getContext('2d'), veri = g.createImageData(en, boy);
+            for (let y = 0; y < boy; y++) veri.data.set(piksel.subarray((boy - 1 - y) * en * 4, (boy - y) * en * 4), y * en * 4);
+            g.putImageData(veri, 0, 0);
+            const adres = tuval.toDataURL('image/jpeg', 0.9);
+            kucukResimler.set(anahtar, adres);
+            return adres;
+        }
+
         function vitrinKapat() { vitrin.aktif = false; renkUygula(); }
 
         let vitrinZamani = 0;
@@ -5661,7 +5738,15 @@ const OzelArabalar = (() => {
             vitrinKamera.position.set(0, 0.9 + uzaklik * 0.16, uzaklik);
             vitrinKamera.lookAt(0, 0.7, 0);
             vitrinKamera.setViewOffset(en, boy, yan && !sade ? 190 : 0, sade ? 0 : boy * (yan ? 0.09 : 0.14), en, boy);
-            renderer.render(vitrinSahne, vitrinKamera);
+            const arabaModu = document.getElementById('garajEkran').classList.contains('arabaModu');
+            if (arabaModu) {
+                // Araba büyük ve ortada: soldaki değerlere ve alttaki şeride yer kalır
+                const d = Math.max(3 / (yariFov * (yan && !sade ? en - 260 : en) / boy), 1.5 / (yariFov * (sade ? 1 : yan ? 0.6 : 0.4)), 7);
+                vitrinKamera.position.set(0, 0.7 + d * 0.13, d);
+                vitrinKamera.lookAt(0, 0.7, 0);
+                vitrinKamera.setViewOffset(en, boy, yan && !sade ? -110 : 0, sade ? 0 : boy * (yan ? 0.04 : 0.08), en, boy);
+            }
+            renderer.render(arabaModu ? studyoSahne : vitrinSahne, vitrinKamera);
         }
 
         // ===================== POLİSTEN KAÇIŞ =====================
@@ -8801,6 +8886,30 @@ const Gorevler = (() => {
         #garajTuslar button:hover { background: #fff; color: #000; }
         #menu #garajEkran.sade #garajPanel, #menu #garajEkran.sade #garajPara, #menu #garajEkran.sade #sekmeler, #menu #garajEkran.sade h2 { display: none; }
         #menu #garajEkran.sade #garajAlt { background: none; }
+        #menu #arabaListe img, #menu #arabaOzellik h3 { display: none; }
+        #menu #garajEkran.arabaModu #garajAlt { top: 0; bottom: auto; right: 230px; padding: 12px 22px; background: none; }
+        #menu #garajEkran.arabaModu #garajAlt h2 { display: none; }
+        #menu #garajEkran.arabaModu #sekmeler button { flex: 0 0 auto; height: 34px; flex-direction: row; gap: 6px; padding: 0 12px; font-size: 12px; }
+        #menu #garajEkran.arabaModu #sekmeler button svg { width: 18px; height: 18px; }
+        #menu #garajEkran.arabaModu #garajPanel { inset: 0; width: auto; max-height: none; padding: 0; overflow: hidden; background: none; border: none; pointer-events: none; }
+        #menu #garajEkran.arabaModu #arabaListe { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 2px; overflow-x: auto; background: #000; pointer-events: auto; }
+        #menu #garajEkran.arabaModu .arac { position: relative; flex: 1 0 170px; flex-direction: column; justify-content: flex-start; align-items: stretch; margin: 0; padding: 0 0 6px; border: none; border-top: 4px solid transparent; border-radius: 0; background: #141416; }
+        #menu #garajEkran.arabaModu .arac img { display: block; width: 100%; height: clamp(56px, 14vh, 108px); object-fit: cover; }
+        #menu #garajEkran.arabaModu .arac span { padding: 4px 10px 0; }
+        #menu #garajEkran.arabaModu .arac em { padding: 0 10px; min-height: 17px; }
+        #menu #garajEkran.arabaModu .arac.secili { border-top-color: #fff; background: #35363b; }
+        #menu #garajEkran.arabaModu #arabaOzellik { position: absolute; top: 118px; left: 0; width: 250px; margin: 0; pointer-events: auto; }
+        #menu #garajEkran.arabaModu #arabaOzellik h3 { display: block; margin: 0 0 8px 14px; font: 900 italic 22px 'Segoe UI', sans-serif; text-align: left; text-transform: uppercase; }
+        #menu #garajEkran.arabaModu .olcu { position: relative; display: flex; justify-content: space-between; align-items: center; height: clamp(24px, 4.6vh, 34px); margin: 0 0 2px; background: rgba(0,0,0,0.8); color: #fff; }
+        #menu #garajEkran.arabaModu .olcu i { position: absolute; left: 0; top: 0; bottom: 0; width: 68%; height: auto; border-radius: 0; background: none; }
+        #menu #garajEkran.arabaModu .olcu s { background: #d9d9d9; }
+        #menu #garajEkran.arabaModu .olcu span { position: relative; z-index: 1; padding-left: 14px; font-weight: 700; mix-blend-mode: difference; }
+        #menu #garajEkran.arabaModu .olcu u { position: relative; padding-right: 12px; font: 800 14px 'Segoe UI', sans-serif; }
+        #menu #garajEkran.arabaModu #arabaDugme { position: absolute; right: 22px; bottom: calc(clamp(56px, 14vh, 108px) + 80px); width: 250px; margin: 0; pointer-events: auto; }
+        #menu #garajEkran.arabaModu.sade #arabaListe, #menu #garajEkran.arabaModu.sade #arabaOzellik, #menu #garajEkran.arabaModu.sade #arabaDugme { display: none; }
+        #menu #garajEkran.arabaModu.sade #garajPanel { display: block; }
+        @media (max-width: 860px) { #menu #garajEkran.arabaModu #garajAlt { right: 0; top: 52px; padding: 6px 8px; } #menu #garajEkran.arabaModu #arabaOzellik { top: 150px; width: 180px; } #menu #garajEkran.arabaModu .olcu { height: 22px; font-size: 11px; } #menu #garajEkran.arabaModu #arabaDugme { right: 8px; width: 190px; } }
+        @media (max-height: 560px) { #menu #garajEkran.arabaModu #arabaOzellik { top: 100px; } #menu #garajEkran.arabaModu #arabaOzellik h3 { display: none; } #menu #garajEkran.arabaModu .olcu { height: 22px; } }
         @media (max-height: 560px) { #garajPanel { top: 56px; max-height: calc(100% - 220px); } #menu #garajAlt h2 { display: none; } }
         #denemeKutu { display: none; position: sticky; bottom: 0; z-index: 2; margin-top: 10px; padding: 10px; border-radius: 8px; border: 2px solid #ff6d00; background: #131926; }
         #denemeKutu p { margin: 0 0 8px; font-size: 13px; color: #fff; }
@@ -9035,7 +9144,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 16;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 17;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {
@@ -9152,7 +9261,7 @@ const Gorevler = (() => {
             const alindi = kayit.alinanArabalar.includes(i);
             const b = document.createElement('button');
             b.className = 'arac' + (incelenen === i ? ' secili' : '');
-            b.innerHTML = `<span><b>${a.ad}</b><small>${a.tur}</small></span><em>${kayit.araba === i ? 'KULLANILIYOR' : (alindi ? 'SENİN' : (aracKilitliMi(i) ? '🔒 ' : '') + para(a.fiyat))}</em>`;
+            b.innerHTML = `<img src="${kucukResim(i)}" alt=""><span><b>${a.ad}</b><small>${a.tur}</small></span><em>${kayit.araba === i ? 'KULLANILIYOR' : (alindi ? 'SENİN' : (aracKilitliMi(i) ? '🔒 ' : '') + para(a.fiyat))}</em>`;
             b.onclick = () => { incelenen = i; onayBekliyor = false; denemeyiSil(); garajiCiz(); };
             liste.appendChild(b);
         });
@@ -9161,11 +9270,11 @@ const Gorevler = (() => {
         const olculer = [
             ['Azami hız', a.hiz / 61, `${Math.round(a.hiz * 3.6)} km/s`],
             ['Nitrolu hız', a.nitro / 84, `${Math.round(a.nitro * 3.6)} km/s`],
-            ['Hızlanma', a.ivme / 1.95, ''],
-            ['Yol tutuş', a.tutus / 1.3, ''],
-            ['Dayanıklılık', 0.45 / a.hasar, '']
+            ['Hızlanma', a.ivme / 1.95, (a.ivme * 5).toFixed(1)],
+            ['Yol tutuş', a.tutus / 1.3, (a.tutus * 7).toFixed(1)],
+            ['Dayanıklılık', 0.45 / a.hasar, (4.5 / a.hasar).toFixed(1)]
         ];
-        document.getElementById('arabaOzellik').innerHTML = olculer.map(([ad, oran, yazi]) =>
+        document.getElementById('arabaOzellik').innerHTML = `<h3>${a.ad}</h3>` + olculer.map(([ad, oran, yazi]) =>
             `<div class="olcu"><span>${ad}</span><i><s style="width:${Math.round(oran * 100)}%"></s></i><u>${yazi}</u></div>`).join('');
 
         const dugme = document.getElementById('arabaDugme');
@@ -9266,7 +9375,10 @@ const Gorevler = (() => {
         document.getElementById('garajPara').textContent = `Para: ${para(kayit.para)}`;
         document.querySelectorAll('#sekmeler button').forEach(b => b.classList.toggle('secili', b.dataset.s === sekme));
         document.querySelectorAll('#garajEkran .bolum').forEach(d => d.style.display = d.dataset.s.split(' ').includes(sekme) ? 'block' : 'none');
+        document.getElementById('garajEkran').classList.toggle('arabaModu', sekme === 'arabalar');
         arabalariCiz();
+        const secili = document.querySelector('#arabaListe .secili');
+        if (secili) secili.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         if (sekme === 'arabalar') vitrinGoster(incelenen);
         else vitrinGoster(kayit.araba, denenenGorunum(), denenenRenk());
         denemeCiz();
