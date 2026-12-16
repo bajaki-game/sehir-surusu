@@ -4949,8 +4949,8 @@ const OzelArabalar = (() => {
         const nitroAzamiHiz = () => araba().nitro + kayit.seviyeler.motor * 2;
         const ivmeCarpani = () => araba().ivme * (1 + kayit.seviyeler.hizlanma * 0.1);
         const nitroTuketim = () => 28 * (1 - kayit.seviyeler.nitro * 0.1);
-        // Nitro yavaş dolar: temel 1.5%/sn, yükseltmelerle en fazla 2.55%/sn.
-        const nitroDolum = () => 1.5 + kayit.seviyeler.nitro * 0.35;
+        // Nitro çok yavaş dolar: temel 1%/sn, tüm nitro yükseltmeleriyle en fazla 2.25%/sn.
+        const nitroDolum = () => 1 + kayit.seviyeler.nitro * 0.25;
         const hasarCarpani = () => araba().hasar * (1 - kayit.seviyeler.zirh * 0.11);
 
         function renkUygula(no = kayit.renk) {
