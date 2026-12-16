@@ -4918,7 +4918,10 @@ const OzelArabalar = (() => {
             { ad: 'Orijinal', aciklama: 'Fabrika sesi', perde: 1, parlak: 1, guc: 1, dalga: 'triangle' },
             { ad: 'Spor', aciklama: 'Daha tiz ve canlı', perde: 1.3, parlak: 1.6, guc: 1.1, dalga: 'sawtooth' },
             { ad: 'V8 gürültüsü', aciklama: 'Kalın ve tok', perde: 0.65, parlak: 0.8, guc: 1.35, dalga: 'sawtooth' },
-            { ad: 'Yarış', aciklama: 'Keskin ve yüksek devirli', perde: 1.75, parlak: 2.2, guc: 1.15, dalga: 'square' }
+            { ad: 'Yarış', aciklama: 'Keskin ve yüksek devirli', perde: 1.75, parlak: 2.2, guc: 1.15, dalga: 'square' },
+            { ad: 'V6 Turbo', aciklama: 'Tok turbo karakteri', perde: 1.15, parlak: 1.3, guc: 1.2, dalga: 'sawtooth' },
+            { ad: 'Ralli', aciklama: 'Çabuk yükselen yarış motoru', perde: 1.55, parlak: 1.95, guc: 1.25, dalga: 'square' },
+            { ad: 'Elektrikli', aciklama: 'Tiz ve pürüzsüz elektrik uğultusu', perde: 2.0, parlak: 1.05, guc: 0.72, dalga: 'sine' }
         ];
         function egzozSec(no) {
             if (!EGZOZLAR[no]) return;
@@ -9168,7 +9171,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 19;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 20;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {
@@ -9835,6 +9838,21 @@ const Gorevler = (() => {
         else if (sahipBaglanti && sahipBaglanti.open) { try { sahipBaglanti.send(m); } catch (e) {} }
     }
 
+    // Yarış modunun mevcut oda bağlantısını kullanması için küçük arayüz.
+    window.sehirCokOyuncu = {
+        bilgi: () => ({
+            bagli: odada(),
+            odaSahibi,
+            benimId,
+            odaKodu,
+            oyuncular: [{ id: benimId, ad: benimAdim() },
+                ...Array.from(oyuncular.values()).map(o => ({ id: o.id, ad: o.ad }))]
+        }),
+        gonder: m => { if (!odada()) return false; gonder(m); return true; },
+        yayinla: m => { if (!odada() || !odaSahibi) return false; herkeseGonder(Object.assign({ id: benimId }, m)); return true; },
+        sistemMesaji: m => sohbetYaz(null, String(m).slice(0, 120))
+    };
+
     // Gelen mesajı uygula (iki tarafta ortak)
     function isle(m, id) {
         if (!m || typeof m !== 'object') return;
@@ -9877,6 +9895,8 @@ const Gorevler = (() => {
             if (!odaSahibi) trafikAl(m);
         } else if (m.t === 'po') {
             polisAl(m, id);
+        } else if (m.t === 'raceStart' || m.t === 'raceProgress' || m.t === 'raceFinish' || m.t === 'raceCancel') {
+            if (typeof window.sehirYarisMesajAl === 'function') window.sehirYarisMesajAl(m, id);
         }
     }
 
@@ -10113,11 +10133,22 @@ const Gorevler = (() => {
                 listeyiGuncelle();
                 return;
             }
-            if (m.t === 'd' || m.t === 'sohbet' || m.t === 'ad' || m.t === 'po') {
+            if (m.t === 'd' || m.t === 'sohbet' || m.t === 'ad' || m.t === 'po' ||
+                m.t === 'raceProgress' || m.t === 'raceFinish') {
                 const ileti = Object.assign({}, m, { id: c.peer });
                 if (m.t === 'po') ileti.c = Array.isArray(m.c) ? m.c.slice(0, 6 * 16) : [];
                 if (m.t === 'sohbet') ileti.m = (typeof m.m === 'string' ? m.m : '').slice(0, 120);
                 if (m.t === 'ad') ileti.ad = temizAd(m.ad);
+                if (m.t === 'raceProgress' || m.t === 'raceFinish') {
+                    ileti.raceId = typeof m.raceId === 'string' ? m.raceId.slice(0, 40) : '';
+                    if (m.t === 'raceProgress') {
+                        ileti.progress = Math.max(0, Math.min(700, sayi(m.progress)));
+                        ileti.elapsed = Math.max(0, Math.min(3600000, sayi(m.elapsed)));
+                    } else {
+                        ileti.ms = Math.max(0, Math.min(3600000, sayi(m.ms, 3600000)));
+                        ileti.dnf = !!m.dnf;
+                    }
+                }
                 isle(ileti, c.peer);
                 herkeseGonder(ileti, c.peer);
             }
@@ -10432,5 +10463,554 @@ const Gorevler = (() => {
         }, Math.max(0, 1200 - performance.now()))));
     });
     </script>
+
+<script>
+/* ŞEHİR SÜRÜŞÜ EK PAKETİ: GÜNLÜK GÖREVLER / ÇOK OYUNCULU YARIŞ / MÜZİK */
+(() => {
+    const KEY = 'sehirSurusuGunlukV1';
+    const gorevler = [
+        { id: 'distance', ad: 'Şehri keşfet', aciklama: '3.000 metre sürüş yap', hedef: 3000, odul: 550, birim: 'm' },
+        { id: 'delivery', ad: 'Kurye işi', aciklama: '2 teslimat tamamla', hedef: 2, odul: 850, birim: 'iş' },
+        { id: 'nitro', ad: 'Nitroyu kullan', aciklama: '12 saniye nitro kullan', hedef: 12, odul: 500, birim: 'sn' },
+        { id: 'race', ad: 'Yarışçı', aciklama: '1 çok oyunculu yarışı bitir', hedef: 1, odul: 1000, birim: 'yarış' }
+    ];
+    const tarih = () => {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    };
+    const bosKayit = () => ({ gun: tarih(), ilerleme: { distance: 0, delivery: 0, nitro: 0, race: 0 }, alindi: {} });
+    function yukle() {
+        try {
+            const v = JSON.parse(localStorage.getItem(KEY) || 'null');
+            if (v && v.gun === tarih()) {
+                const s = bosKayit();
+                gorevler.forEach(g => {
+                    s.ilerleme[g.id] = Math.max(0, Math.min(g.hedef, Number(v.ilerleme && v.ilerleme[g.id]) || 0));
+                    s.alindi[g.id] = !!(v.alindi && v.alindi[g.id]);
+                });
+                return s;
+            }
+        } catch (e) {}
+        return bosKayit();
+    }
+    let state = yukle();
+    let sonTeslimat = Number(kayit.teslimat) || 0;
+    let kaydetSayac = 0;
+    let cizSayac = 0;
+    const panel = document.createElement('div');
+    panel.id = 'ssDaily';
+    panel.setAttribute('aria-label', 'Günlük görevler');
+    document.body.appendChild(panel);
+    const style = document.createElement('style');
+    style.textContent =
+        '#ssDaily{position:fixed;top:165px;right:10px;z-index:790;width:min(260px,calc(100vw - 20px));box-sizing:border-box;padding:11px 12px;background:rgba(12,17,27,.88);border:1px solid rgba(255,255,255,.14);border-right:3px solid #ffb52e;border-radius:9px;color:#fff;font:12px/1.35 Segoe UI,sans-serif;pointer-events:none}' +
+        '#ssDaily h3{font-size:14px;margin:0 0 8px;letter-spacing:.7px}' +
+        '#ssDaily .ssTask{margin:7px 0 9px}' +
+        '#ssDaily .ssTaskHead{display:flex;justify-content:space-between;gap:8px;font-weight:700}' +
+        '#ssDaily .ssTask small{display:block;color:#aeb7c6;margin-top:2px}' +
+        '#ssDaily .ssBar{height:5px;border-radius:5px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:5px}' +
+        '#ssDaily .ssBar i{display:block;height:100%;background:linear-gradient(90deg,#ff9100,#ffca28)}' +
+        '#ssDaily .ssDone{color:#7ee6a1}' +
+        'body.duraklat #ssDaily,body.vitrinde #ssDaily{visibility:hidden}' +
+        '@media(max-width:700px){#ssDaily{top:10px;right:10px;width:190px;opacity:.94}#ssDaily .ssTask:nth-of-type(n+3){display:none}}';
+    document.head.appendChild(style);
+    function kaydet() {
+        try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    }
+    function gunKontrol() {
+        if (state.gun !== tarih()) {
+            state = bosKayit();
+            sonTeslimat = Number(kayit.teslimat) || 0;
+            kaydet();
+        }
+    }
+    const tl = n => Math.round(n).toLocaleString('tr-TR') + ' ₺';
+    function ciz() {
+        const done = gorevler.filter(g => state.alindi[g.id]).length;
+        let html = '<h3>📅 GÜNLÜK GÖREVLER <span style="float:right;color:#ffca28">' + done + '/4</span></h3>';
+        gorevler.forEach(g => {
+            const value = state.ilerleme[g.id] || 0;
+            const oran = Math.max(0, Math.min(100, value / g.hedef * 100));
+            const tamam = !!state.alindi[g.id];
+            const yaz = tamam ? 'TAMAMLANDI' :
+                (g.id === 'distance' ? Math.floor(value).toLocaleString('tr-TR') + ' / ' + g.hedef.toLocaleString('tr-TR') + ' m' :
+                 g.id === 'nitro' ? value.toFixed(1) + ' / ' + g.hedef + ' sn' :
+                 Math.floor(value) + ' / ' + g.hedef);
+            html += '<div class="ssTask"><div class="ssTaskHead"><span>' + g.ad + '</span><span class="' + (tamam ? 'ssDone' : '') + '">' + yaz + '</span></div>' +
+                '<small>' + g.aciklama + ' · Ödül ' + tl(g.odul) + '</small><div class="ssBar"><i style="width:' + oran + '%"></i></div></div>';
+        });
+        panel.innerHTML = html;
+    }
+    function ilerlet(id, miktar) {
+        gunKontrol();
+        const g = gorevler.find(x => x.id === id);
+        if (!g || state.alindi[id] || !Number.isFinite(miktar) || miktar <= 0) return;
+        state.ilerleme[id] = Math.min(g.hedef, (state.ilerleme[id] || 0) + miktar);
+        if (state.ilerleme[id] >= g.hedef) {
+            state.alindi[id] = true;
+            kayit.para += g.odul;
+            kayitKaydet();
+            if (typeof hudGuncelle === 'function') hudGuncelle();
+            if (typeof bildir === 'function') bildir('Günlük görev tamamlandı: +' + tl(g.odul), 3.2);
+        }
+        kaydet();
+        ciz();
+    }
+    window.sehirGunlukIlerlet = ilerlet;
+    ekler.adim.push(delta => {
+        gunKontrol();
+        if (Math.abs(speed) > 0.2) ilerlet('distance', Math.abs(speed) * delta);
+        if (nitroAktif) ilerlet('nitro', delta);
+        const simdiTeslimat = Number(kayit.teslimat) || 0;
+        if (simdiTeslimat > sonTeslimat) ilerlet('delivery', simdiTeslimat - sonTeslimat);
+        sonTeslimat = simdiTeslimat;
+        kaydetSayac += delta;
+        cizSayac += delta;
+        if (kaydetSayac >= 2) { kaydetSayac = 0; kaydet(); }
+        if (cizSayac >= 0.5) { cizSayac = 0; ciz(); }
+    });
+    ciz();
+})();
+
+(() => {
+    const bridge = () => window.sehirCokOyuncu || null;
+    const panel = document.createElement('div');
+    panel.id = 'ssRaceHud';
+    panel.style.display = 'none';
+    document.body.appendChild(panel);
+    const style = document.createElement('style');
+    style.textContent =
+        '#ssRaceHud{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:880;width:min(430px,92vw);box-sizing:border-box;padding:10px 14px;background:rgba(8,12,20,.88);border:1px solid rgba(255,255,255,.18);border-top:3px solid #ffb52e;border-radius:9px;color:#fff;text-align:center;font:13px/1.4 Segoe UI,sans-serif;pointer-events:auto}' +
+        '#ssRaceHud b{font-size:15px;letter-spacing:1px}' +
+        '#ssRaceHud .ssRaceTrack{height:7px;background:rgba(255,255,255,.16);border-radius:8px;overflow:hidden;margin:7px 0}' +
+        '#ssRaceHud .ssRaceTrack i{display:block;height:100%;background:linear-gradient(90deg,#ff9100,#ffe082)}' +
+        '#ssRaceHud .ssRaceRows{display:flex;justify-content:space-between;gap:10px;text-align:left;border-top:1px solid rgba(255,255,255,.1);padding-top:4px;margin-top:4px}' +
+        '#ssRaceHud .ssRaceRows span:last-child{white-space:nowrap;color:#ffda7a}' +
+        '#ssRaceHud button{margin-top:7px;padding:6px 12px;border:0;border-radius:6px;background:#a93226;color:#fff;font-weight:700;cursor:pointer}' +
+        'body.duraklat #ssRaceHud{visibility:hidden}';
+    document.head.appendChild(style);
+
+    const raceButton = document.createElement('button');
+    raceButton.className = 'buton ana';
+    raceButton.id = 'ssRaceStartBtn';
+    raceButton.textContent = 'ÇOK OYUNCULU YARIŞ';
+    const raceHint = document.createElement('div');
+    raceHint.className = 'ipucu';
+    raceHint.id = 'ssRaceHint';
+    raceHint.textContent = 'Oda sahibi en az 2 kişiyle yarışı başlatabilir.';
+    const playButton = document.getElementById('cokOynaBtn');
+    if (playButton) {
+        playButton.insertAdjacentElement('afterend', raceButton);
+        raceButton.insertAdjacentElement('afterend', raceHint);
+    }
+
+    let race = null;
+    let lastSend = 0;
+    let lastLobbyRefresh = 0;
+    let gateStart = null;
+    let gateFinish = null;
+    let localFinishSent = false;
+
+    function gateOlustur(x, z, angle, title, color) {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshBasicMaterial({ color: color });
+        const postGeo = new THREE.BoxGeometry(0.38, 3.3, 0.38);
+        const beamGeo = new THREE.BoxGeometry(10.4, 0.38, 0.38);
+        const left = new THREE.Mesh(postGeo, mat);
+        const right = new THREE.Mesh(postGeo, mat);
+        const beam = new THREE.Mesh(beamGeo, mat);
+        left.position.set(-5.0, 1.65, 0);
+        right.position.set(5.0, 1.65, 0);
+        beam.position.set(0, 3.28, 0);
+        group.add(left, right, beam);
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 96;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#101722';
+        ctx.fillRect(0, 0, 512, 96);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 52px Arial';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(title, 256, 49);
+        const texture = new THREE.CanvasTexture(canvas);
+        const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 1.25), new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }));
+        sign.position.set(0, 3.15, 0.22);
+        group.add(sign);
+        group.position.set(x, 0, z);
+        group.rotation.y = angle;
+        scene.add(group);
+        return group;
+    }
+    function gatesSil() {
+        [gateStart, gateFinish].forEach(g => {
+            if (!g) return;
+            scene.remove(g);
+            g.traverse(o => {
+                if (o.geometry) o.geometry.dispose();
+                if (o.material) {
+                    const mats = Array.isArray(o.material) ? o.material : [o.material];
+                    mats.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+                }
+            });
+        });
+        gateStart = gateFinish = null;
+    }
+    function raceBilgi() {
+        const b = bridge();
+        return b ? b.bilgi() : null;
+    }
+    function benimOyuncum() {
+        if (!race) return null;
+        return race.players.find(p => p.id === race.myId) || null;
+    }
+    function renderHud() {
+        if (!race) { panel.style.display = 'none'; return; }
+        panel.style.display = 'block';
+        const local = benimOyuncum();
+        const now = Date.now();
+        let title = 'ŞEHİR SPRINTİ';
+        let extra = '';
+        if (now < race.startAt) title = 'BAŞLANGICA HAZIRLAN · ' + Math.ceil((race.startAt - now) / 1000);
+        else if (race.complete) title = 'YARIŞ TAMAMLANDI';
+        else title = 'YARIŞ DEVAM EDİYOR';
+        if (local && local.finished) extra = local.dnf ? ' · Yarış dışı' : ' · BİTİŞ!';
+        const progress = local ? Math.max(0, local.progress) : 0;
+        const pc = Math.min(100, progress / race.distance * 100);
+        const sorted = race.players.slice().sort((a, b) => {
+            if (a.finished !== b.finished) return a.finished ? -1 : 1;
+            if (a.finished && b.finished) return a.ms - b.ms;
+            return b.progress - a.progress;
+        });
+        let html = '<b>' + title + '</b><div>' + Math.floor(progress) + ' / ' + race.distance + ' m' + extra + '</div>' +
+            '<div class="ssRaceTrack"><i style="width:' + pc + '%"></i></div>';
+        sorted.forEach((p, i) => {
+            const status = p.dnf ? 'YARIŞ DIŞI' : p.finished ? (p.ms / 1000).toFixed(2) + ' sn' : Math.floor(p.progress) + ' m';
+            html += '<div class="ssRaceRows"><span>' + (i + 1) + '. ' + safeText(p.name) + '</span><span>' + status + '</span></div>';
+        });
+        if (race.complete && race.doneAt && Date.now() - race.doneAt < 30000) html += '<div style="color:#9fe6b0;margin-top:6px">Ödülün kasana eklendi.</div>';
+        if (race.host) html += '<button id="ssRaceCancelBtn">YARIŞI İPTAL ET</button>';
+        panel.innerHTML = html;
+        const cancel = document.getElementById('ssRaceCancelBtn');
+        if (cancel) cancel.onclick = () => {
+            const msg = { t: 'raceCancel', raceId: race.id };
+            const b = bridge();
+            if (b) { b.yayinla(msg); }
+            window.sehirYarisMesajAl(msg, race.myId);
+        };
+    }
+    function safeText(value) {
+        return String(value || 'Sürücü').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+    }
+    function localMesaj(msg) {
+        const b = bridge();
+        const info = raceBilgi();
+        if (!b || !info || !info.bagli || !race) return;
+        window.sehirYarisMesajAl(msg, info.benimId);
+        b.gonder(msg);
+    }
+    function finishRace(dnf) {
+        if (!race || localFinishSent || race.complete) return;
+        localFinishSent = true;
+        const elapsed = Math.max(0, Date.now() - race.startAt);
+        localMesaj({ t: 'raceFinish', raceId: race.id, ms: dnf ? 3600000 : elapsed, dnf: !!dnf });
+    }
+    function reconcilePlayers() {
+        if (!race || race.complete) return;
+        const info = raceBilgi();
+        if (!info || !info.oyuncular) return;
+        const online = new Set(info.oyuncular.map(p => p.id));
+        race.players.forEach(p => {
+            if (p.id !== race.myId && !online.has(p.id) && !p.finished) {
+                p.finished = true;
+                p.dnf = true;
+                p.ms = 3600000;
+            }
+        });
+        tamamlandiKontrol();
+    }
+    function tamamlandiKontrol() {
+        if (!race || race.complete || !race.players.every(p => p.finished)) return;
+        race.complete = true;
+        race.doneAt = Date.now();
+        const sorted = race.players.filter(p => !p.dnf).sort((a, b) => a.ms - b.ms);
+        const mine = sorted.findIndex(p => p.id === race.myId);
+        const me = benimOyuncum();
+        if (me && !me.dnf && !race.rewarded) {
+            const rewards = [1200, 800, 550, 350];
+            const reward = rewards[mine] || 200;
+            kayit.para += reward;
+            kayitKaydet();
+            if (typeof hudGuncelle === 'function') hudGuncelle();
+            if (window.sehirGunlukIlerlet) window.sehirGunlukIlerlet('race', 1);
+            if (typeof bildir === 'function') bildir('Yarış ödülü: +' + reward.toLocaleString('tr-TR') + ' ₺', 3);
+        }
+        race.rewarded = true;
+        if (window.sehirCokOyuncu && race.host) window.sehirCokOyuncu.sistemMesaji('Yarış tamamlandı! Sonuçlar ekranda.');
+        renderHud();
+    }
+    function resetRace() {
+        race = null;
+        localFinishSent = false;
+        panel.style.display = 'none';
+        gatesSil();
+    }
+    window.sehirYarisMesajAl = (m, fromId) => {
+        if (!m || typeof m !== 'object') return;
+        if (m.t === 'raceStart') {
+            const info = raceBilgi();
+            if (!info || !info.bagli || !Array.isArray(m.players)) return;
+            const mine = m.players.find(p => p.id === info.benimId);
+            if (!mine || !Number.isFinite(mine.x) || !Number.isFinite(mine.z)) return;
+            if (!menuApi.oyunBasladiMi()) menuApi.bastanBasla();
+            else if (document.body.classList.contains('duraklat')) menuApi.menuyuKapat();
+            Object.keys(keys).forEach(k => { keys[k] = false; });
+            speed = 0;
+            nitroAktif = false;
+            elFreni = false;
+            carGroup.position.set(mine.x, 0, mine.z);
+            carGroup.rotation.y = m.angle;
+            hareketAci = m.angle;
+            race = {
+                id: String(m.raceId).slice(0, 40),
+                myId: info.benimId,
+                host: !!info.odaSahibi,
+                startX: m.startX,
+                startZ: m.startZ,
+                angle: m.angle,
+                fx: Math.sin(m.angle),
+                fz: Math.cos(m.angle),
+                sx: Math.cos(m.angle),
+                sz: -Math.sin(m.angle),
+                startAt: m.startAt,
+                distance: Math.max(200, Math.min(700, Number(m.distance) || 650)),
+                players: m.players.map(p => ({
+                    id: p.id, name: safeText(p.name), x: p.x, z: p.z,
+                    progress: 0, finished: false, dnf: false, ms: 3600000
+                })),
+                complete: false,
+                rewarded: false
+            };
+            localFinishSent = false;
+            gatesSil();
+            gateStart = gateOlustur(race.startX, race.startZ, race.angle, 'START', 0xffa000);
+            gateFinish = gateOlustur(race.startX + race.fx * race.distance, race.startZ + race.fz * race.distance,
+                race.angle, 'FINISH', 0x19b56b);
+            renderHud();
+            return;
+        }
+        if (!race || m.raceId !== race.id) return;
+        if (m.t === 'raceProgress') {
+            const p = race.players.find(x => x.id === fromId);
+            if (p && !p.finished) {
+                p.progress = Math.max(p.progress, Math.max(0, Math.min(race.distance, Number(m.progress) || 0)));
+                p.elapsed = Math.max(0, Number(m.elapsed) || 0);
+                renderHud();
+            }
+        } else if (m.t === 'raceFinish') {
+            const p = race.players.find(x => x.id === fromId);
+            if (p && !p.finished) {
+                p.finished = true;
+                p.dnf = !!m.dnf;
+                p.ms = p.dnf ? 3600000 : Math.max(0, Math.min(3600000, Number(m.ms) || 0));
+                tamamlandiKontrol();
+                renderHud();
+            }
+        } else if (m.t === 'raceCancel') {
+            if (race.host || fromId !== race.myId) {
+                if (typeof bildir === 'function') bildir('Yarış iptal edildi.', 3);
+                resetRace();
+            }
+        }
+    };
+
+    function lobbyGuncelle() {
+        const b = bridge();
+        if (!b || !raceButton) return;
+        const info = b.bilgi();
+        const players = info && info.oyuncular ? info.oyuncular.length : 0;
+        raceButton.disabled = !info || !info.bagli || !info.odaSahibi || players < 2 || !!race;
+        raceButton.textContent = !info || !info.bagli ? 'ÖNCE ODAYA KATIL' :
+            !info.odaSahibi ? 'YARIŞI ODA SAHİBİ BAŞLATIR' :
+            players < 2 ? 'EN AZ 2 OYUNCU GEREKLİ' :
+            race ? 'YARIŞ DEVAM EDİYOR' : '🏁 YARIŞI BAŞLAT (' + players + ')';
+        raceHint.textContent = 'Şehir caddelerinde 650 metrelik sprint. Ödüller: 1. 1.200 ₺ · 2. 800 ₺ · Diğerleri 550 ₺ ve altı.';
+    }
+    raceButton.onclick = () => {
+        const b = bridge();
+        const info = raceBilgi();
+        if (!b || !info || !info.bagli || !info.odaSahibi || info.oyuncular.length < 2 || race) return;
+        const px = carGroup.position.x;
+        const pz = carGroup.position.z;
+        const roadX = Math.round(px / 100) * 100;
+        const roadZ = Math.round(pz / 100) * 100;
+        let startX, startZ, angle;
+        if (Math.abs(px - roadX) <= Math.abs(pz - roadZ)) {
+            startX = roadX;
+            startZ = pz;
+            angle = pz >= 0 ? Math.PI : 0;
+        } else {
+            startX = px;
+            startZ = roadZ;
+            angle = px >= 0 ? -Math.PI / 2 : Math.PI / 2;
+        }
+        const fx = Math.sin(angle), fz = Math.cos(angle);
+        const sx = Math.cos(angle), sz = -Math.sin(angle);
+        const players = info.oyuncular.slice(0, 8).map((p, i) => {
+            const row = Math.floor(i / 2);
+            const side = (i % 2 === 0 ? -2.45 : 2.45);
+            const back = 3 + row * 4.2;
+            return {
+                id: p.id,
+                name: safeText(p.ad),
+                x: startX + sx * side - fx * back,
+                z: startZ + sz * side - fz * back
+            };
+        });
+        const msg = {
+            t: 'raceStart',
+            raceId: String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8),
+            startX, startZ, angle,
+            startAt: Date.now() + 7000,
+            distance: 650,
+            players
+        };
+        if (!b.yayinla(msg)) return;
+        window.sehirYarisMesajAl(msg, info.benimId);
+        b.sistemMesaji('Yarış başladı! Herkes başlangıç çizgisine yerleştirildi.');
+    };
+
+    ekler.adim.push(delta => {
+        if (!race || race.complete) return;
+        const info = raceBilgi();
+        const me = benimOyuncum();
+        if (!info || !info.bagli || !me) { resetRace(); return; }
+        const now = Date.now();
+        if (now < race.startAt) {
+            Object.keys(keys).forEach(k => { keys[k] = false; });
+            carGroup.position.set(me.x, 0, me.z);
+            carGroup.rotation.y = race.angle;
+            hareketAci = race.angle;
+            speed = 0;
+            renderHud();
+            return;
+        }
+        if (!me.finished) {
+            const dx = carGroup.position.x - race.startX;
+            const dz = carGroup.position.z - race.startZ;
+            const lateral = dx * race.sx + dz * race.sz;
+            const ileri = dx * race.fx + dz * race.fz;
+            if (Math.abs(lateral) < 22) me.progress = Math.max(me.progress, ileri);
+            if (me.progress >= race.distance && !localFinishSent) {
+                finishRace(false);
+            } else if (now - lastSend > 350) {
+                lastSend = now;
+                localMesaj({ t: 'raceProgress', raceId: race.id, progress: Math.max(0, me.progress), elapsed: now - race.startAt });
+            }
+        }
+        if (now - lastLobbyRefresh > 700) {
+            lastLobbyRefresh = now;
+            reconcilePlayers();
+        }
+        renderHud();
+    });
+    ekler.bitis.push(() => { if (race && !localFinishSent && !race.complete) finishRace(true); });
+    setInterval(lobbyGuncelle, 700);
+    lobbyGuncelle();
+})();
+
+(() => {
+    const box = document.createElement('div');
+    box.id = 'ssMusicSettings';
+    box.innerHTML =
+        '<div class="ipucu" style="margin:4px 0 10px">🎵 MÜZİK ÇALAR · Bilgisayarından kendi MP3 / OGG / WAV dosyalarını seç. Şarkılar yalnızca senin tarayıcında çalar.</div>' +
+        '<input id="ssMusicFiles" type="file" accept="audio/*" multiple style="display:none">' +
+        '<button class="buton" id="ssMusicPick">MÜZİK DOSYASI SEÇ</button>' +
+        '<div id="ssMusicNow" class="ipucu" style="margin:4px 0 8px">Henüz müzik seçilmedi.</div>' +
+        '<div style="display:flex;gap:6px"><button class="buton" id="ssMusicPrev" style="flex:1">◀</button><button class="buton ana" id="ssMusicPlay" style="flex:2">OYNAT</button><button class="buton" id="ssMusicNext" style="flex:1">▶</button></div>' +
+        '<div class="satir" style="margin:8px 0 4px"><label>Müzik seviyesi <span id="ssMusicVolText"></span></label><input id="ssMusicVol" type="range" min="0" max="100" value="45"></div>' +
+        '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#cfd6e2"><input id="ssMusicShuffle" type="checkbox"> Karışık çal</label>';
+    const resetButton = document.getElementById('sesSifirlaBtn');
+    if (resetButton) resetButton.parentNode.insertBefore(box, resetButton);
+    const css = document.createElement('style');
+    css.textContent = '#ssMusicSettings{margin:12px 0;padding:10px;border:1px solid rgba(255,255,255,.14);border-radius:8px;background:rgba(0,0,0,.18)}#ssMusicSettings .buton{margin-bottom:6px;padding:9px 7px;font-size:12px;letter-spacing:.5px}#ssMusicNow{overflow-wrap:anywhere}#ssMusicSettings input[type=range]{width:100%}#ssMusicSettings input[type=checkbox]{accent-color:#ff6d00}';
+    document.head.appendChild(css);
+
+    const audio = new Audio();
+    audio.preload = 'none';
+    let tracks = [];
+    let index = -1;
+    let volume = 0.45;
+    let shuffle = false;
+    const $ = id => document.getElementById(id);
+    try {
+        const saved = Number(localStorage.getItem('sehirSurusuMusicVol'));
+        if (Number.isFinite(saved)) volume = Math.max(0, Math.min(1, saved));
+    } catch (e) {}
+    audio.volume = volume;
+    $('ssMusicVol').value = Math.round(volume * 100);
+    $('ssMusicVolText').textContent = Math.round(volume * 100) + '%';
+    $('ssMusicShuffle').onchange = () => { shuffle = $('ssMusicShuffle').checked; };
+    function title() {
+        $('ssMusicNow').textContent = index >= 0 && tracks[index] ?
+            (index + 1) + '/' + tracks.length + ' · ' + tracks[index].name :
+            'Henüz müzik seçilmedi.';
+    }
+    function playIndex(next) {
+        if (!tracks.length) { title(); return; }
+        index = (next + tracks.length) % tracks.length;
+        audio.src = tracks[index].url;
+        title();
+        audio.play().then(() => { $('ssMusicPlay').textContent = 'DURAKLAT'; })
+            .catch(() => { $('ssMusicPlay').textContent = 'OYNAT'; $('ssMusicNow').textContent = 'Tarayıcı oynatmayı başlatamadı; tekrar OYNAT düğmesine bas.'; });
+    }
+    $('ssMusicPick').onclick = () => $('ssMusicFiles').click();
+    $('ssMusicFiles').onchange = () => {
+        const files = Array.from($('ssMusicFiles').files || []).filter(f => f.type.startsWith('audio/'));
+        tracks.forEach(t => URL.revokeObjectURL(t.url));
+        tracks = files.map(f => ({ name: f.name, url: URL.createObjectURL(f) }));
+        index = tracks.length ? 0 : -1;
+        audio.pause();
+        $('ssMusicPlay').textContent = 'OYNAT';
+        title();
+    };
+    $('ssMusicPlay').onclick = () => {
+        if (!tracks.length) { $('ssMusicFiles').click(); return; }
+        if (audio.paused) {
+            if (!audio.src) playIndex(index < 0 ? 0 : index);
+            else audio.play().then(() => { $('ssMusicPlay').textContent = 'DURAKLAT'; }).catch(() => {});
+        } else {
+            audio.pause();
+            $('ssMusicPlay').textContent = 'OYNAT';
+        }
+    };
+    $('ssMusicPrev').onclick = () => playIndex(index - 1);
+    $('ssMusicNext').onclick = () => {
+        if (shuffle && tracks.length > 1) {
+            let n = index;
+            while (n === index) n = Math.floor(Math.random() * tracks.length);
+            playIndex(n);
+        } else playIndex(index + 1);
+    };
+    audio.addEventListener('ended', () => {
+        if (shuffle && tracks.length > 1) {
+            let n = index;
+            while (n === index) n = Math.floor(Math.random() * tracks.length);
+            playIndex(n);
+        } else if (tracks.length > 1) playIndex(index + 1);
+        else { audio.currentTime = 0; $('ssMusicPlay').textContent = 'OYNAT'; }
+    });
+    audio.addEventListener('pause', () => { $('ssMusicPlay').textContent = 'OYNAT'; });
+    $('ssMusicVol').oninput = () => {
+        volume = Number($('ssMusicVol').value) / 100;
+        audio.volume = volume;
+        $('ssMusicVolText').textContent = $('ssMusicVol').value + '%';
+        try { localStorage.setItem('sehirSurusuMusicVol', String(volume)); } catch (e) {}
+    };
+    window.addEventListener('beforeunload', () => tracks.forEach(t => URL.revokeObjectURL(t.url)));
+})();
+</script>
+
 </body>
 </html>
