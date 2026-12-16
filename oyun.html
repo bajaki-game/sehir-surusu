@@ -834,7 +834,7 @@ const Mahalle = (() => {
         fk(Y, f, 'duz', 0xb7b0a3, 0, ZK - 0.28, w, ZK - 0.09, 0, 0.14, true);
         const girisW = 2.3, girisSolda = rnd.olasi(0.5);
         const bos = w - girisW;
-        const adet = Math.max(1, Math.min(o.dukkanlar.length, Math.floor(bos / 4.2)));
+        const adet = o.konut ? 0 : Math.max(1, Math.min(o.dukkanlar.length, Math.floor(bos / 4.2)));
         const dg = bos / adet;
         const gu = girisSolda ? 0 : w - girisW;
         // apartman kapısı
@@ -849,6 +849,21 @@ const Mahalle = (() => {
             fk(Y, f, 'duz', sus === BEYAZ ? 0x8c4a33 : sus, gu + 0.2, 3.0, gu + girisW - 0.2, 3.14, 0, 0.8, true);
             fk(Y, f, 'duz', MERMER, gu + 0.3, ZEMIN, gu + girisW - 0.3, 0.2, 0, 0.45);
             tabela(Y, f, T.APT + rnd.tam(0, 3), gu + 0.35, 2.62, gu + girisW - 0.35, 2.9, 0.09);
+        }
+        // konut: dükkân yerine pencere, parmaklık ve çalı
+        if (o.konut) {
+            const x0 = girisSolda ? girisW : 0, n = Math.max(2, Math.round(bos / 3.2)), gg = bos / n;
+            fk(Y, f, 'duz', ton(renk, 0.8), x0, ZEMIN, x0 + bos, 0.55, 0, 0.1, true);
+            for (let i = 0; i < n; i++) {
+                const u = x0 + i * gg + (gg - 1.5) / 2;
+                pencere(Y, f, u, 0.95, 1.5, 1.55, D, rnd, { saksi: true, denizliksiz: false });
+                if (D) {
+                    for (let b = u + 0.1; b < u + 1.45; b += 0.2) fd(Y, f, 'duz', DEMIR, b, 0.95, b + 0.025, 2.5, 0.1);
+                    const p = fn(f, u + 0.75, 0, 0.75);
+                    Y.kume(rnd.sec([0x3d7f33, 0x5b9638, 0x2f6b34]), p[0], 0.42, p[2], 0.75, 0.42, rnd, 6);
+                    if (rnd() < 0.4) Y.kume(rnd.sec([0xc2455e, 0xe8649a, 0xf2c12c]), p[0] + 0.5, 0.62, p[2] + 0.1, 0.28, 0.2, rnd, 5);
+                }
+            }
         }
         // dükkânlar
         for (let i = 0; i < adet; i++) {
@@ -1585,7 +1600,8 @@ const Mahalle = (() => {
         // Yoldan ulaşılan teslimat noktası: yon'a bakan kenarda
         const nokta = (tip, x, z, ad) => P.noktalar.push({ tip, x: bx + x, z: bz + z, ad });
 
-        if (tur === 'carsi') {
+        if (tur === 'carsi' || tur === 'konut') {
+            const konut = tur === 'konut';
             const D = 13, gecit = rnd() < 0.72 ? rnd.sec(['kg', 'db', 'kg', 'hepsi']) : 'yok';
             const acikKG = gecit === 'kg' || gecit === 'hepsi', acikDB = gecit === 'db' || gecit === 'hepsi';
             const paletBas = rnd.tam(0, 9);
@@ -1613,9 +1629,9 @@ const Mahalle = (() => {
                         const solBas = st.yon === 0 || st.yon === 3;
                         const x = st.yatay ? c : st.s, z = st.yatay ? st.s : c;
                         const dukkanlar = [];
-                        for (let k = 0; k < 4; k++) dukkanlar.push(rnd.tam(0, DUKKANLAR.length - 1));
+                        if (!konut) for (let k = 0; k < 4; k++) dukkanlar.push(rnd.tam(0, DUKKANLAR.length - 1));
                         const o = ekle({
-                            t: 'apartman', x, z, yon: st.yon, w: w - 0.06, d: D, kat: rnd.tam(3, 6),
+                            t: 'apartman', x, z, yon: st.yon, w: w - 0.06, d: D, kat: konut ? rnd.tam(4, 7) : rnd.tam(3, 6), konut,
                             renk: APT_RENKLERI[(paletBas + sira++ * 3) % APT_RENKLERI.length], sus: rnd.sec(SUS_RENKLERI),
                             dukkanlar, cati: rnd() < 0.45 ? 'kiremit' : 'duz',
                             acik: { sol: solBas ? basAcik : sonAcik, sag: solBas ? sonAcik : basAcik, arka: true },
@@ -1623,8 +1639,8 @@ const Mahalle = (() => {
                         });
                         merkezli(x, z, w - 0.06, D, st.yon);
                         // dükkân teslimat noktaları (kaldırımda)
-                        const g0 = DUKKANLAR[dukkanlar[0]];
-                        if (g0.gorev && rnd() < 0.6) {
+                        const g0 = konut ? null : DUKKANLAR[dukkanlar[0]];
+                        if (g0 && g0.gorev && rnd() < 0.6) {
                             const dis = YARI + 3.2;
                             const px = st.yon === 1 ? dis : st.yon === 3 ? -dis : c, pz = st.yon === 0 ? dis : st.yon === 2 ? -dis : c;
                             nokta(g0.gorev, px, pz, TABELALAR[g0.tab][0]);
@@ -1634,6 +1650,10 @@ const Mahalle = (() => {
                 }
             }
             const ic = YARI - D;
+            if (konut) {
+                const dis = YARI + 2.5;
+                for (const q of [-28, -13, 13, 28]) for (const [x, z] of [[q, dis], [q, -dis], [dis, q], [-dis, q]]) agacEkle(x, z, rnd.sec(['yuvarlak', 'meyve', 'yuvarlak']), rnd.ara(0.75, 0.95));
+            }
             zeminEkle(-ic, -ic, ic, ic, 'parke', 0x91857a);
             for (const [aktif, yatay] of [[acikKG, false], [acikDB, true]]) {
                 if (!aktif) continue;
@@ -3586,8 +3606,8 @@ const OzelArabalar = (() => {
             for (const tur in SABIT_BLOKLAR) if (SABIT_BLOKLAR[tur].some(([a, b]) => a === bi && b === bj)) return tur;
             const halka = Math.max(Math.abs(bi + 0.5), Math.abs(bj + 0.5));
             if (halka <= 1.5) return 'merkez';
-            if (halka <= 4.5) return sans < 0.17 ? 'evler' : 'carsi';
-            return sans < 0.13 ? 'carsi' : 'evler';
+            if (halka <= 4.5) return sans < 0.15 ? 'evler' : (sans < 0.62 ? 'konut' : 'carsi');
+            return sans < 0.08 ? 'carsi' : (sans < 0.34 ? 'konut' : 'evler');
         }
 
         const kaldirimListe = [];
@@ -3855,7 +3875,7 @@ const OzelArabalar = (() => {
                 g.fillStyle = renk;
                 g.fillRect(HARITA_YARI - k.x2, HARITA_YARI - k.z2, k.x2 - k.x1, k.z2 - k.z1);
             };
-            const zeminler = { carsi: '#a39a8b', evler: '#86b266', merkez: '#8f959c', okul: '#d9b36c', cami: '#2bb3a3', park: '#5fae4c', pazar: '#e07b39', otopark: '#6d747e' };
+            const zeminler = { carsi: '#a39a8b', konut: '#a39a8b', evler: '#86b266', merkez: '#8f959c', okul: '#d9b36c', cami: '#2bb3a3', park: '#5fae4c', pazar: '#e07b39', otopark: '#6d747e' };
             const kare = (x, z, y) => ({ x1: x - y, x2: x + y, z1: z - y, z2: z + y });
             for (const b of mahalleBloklari) {
                 ciz(kare(b.x, b.z, BLOK / 2), zeminler[b.plan.tur]);
