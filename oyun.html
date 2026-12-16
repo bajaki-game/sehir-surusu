@@ -6579,172 +6579,127 @@ const OzelArabalar = (() => {
 
         // ===================== MOTOR SESİ =====================
         let ses = null;
-
-        // CC0 ses dosyalarını kesintisiz geçişle döndüren küçük ses oynatıcısı.
-        // Harici ses yüklenemezse mevcut Web Audio motoru yedek olarak kalır.
-        window.sehirAudioLoopKur = function(url) {
-            const pair = { players: [new Audio(url), new Audio(url)], index: 0, crossing: false,
-                crossAt: 0, lastAttempt: 0, failed: false, targetVolume: 0 };
-            pair.players.forEach((audio, index) => {
-                audio.preload = 'auto';
-                audio.loop = false;
-                audio.volume = 0;
-                audio.addEventListener('error', () => { pair.failed = true; });
-                audio.addEventListener('ended', () => {
-                    if (pair.crossing || pair.failed || pair.index !== index || pair.targetVolume <= 0.001) return;
-                    const nextIndex = 1 - index;
-                    pair.index = nextIndex;
-                    const next = pair.players[nextIndex];
-                    next.currentTime = 0;
-                    next.volume = pair.targetVolume;
-                    pair.lastAttempt = performance.now();
-                    next.play().catch(() => {});
-                });
-            });
-            return pair;
-        };
-
-        window.sehirAudioLoopGuncelle = function(pair, hedefSes, hizOrani) {
-            if (!pair || pair.failed) return;
-            const now = performance.now();
-            const master = typeof window.oyunSesVolumuAl === 'function' ? window.oyunSesVolumuAl() : 0.8;
-            const hedef = Math.max(0, Math.min(1, hedefSes)) * Math.max(0, Math.min(1, master));
-            pair.targetVolume = hedef;
-            const current = pair.players[pair.index];
-            const nextIndex = 1 - pair.index;
-            const next = pair.players[nextIndex];
-
-            if (hedef <= 0.001) {
-                pair.players.forEach(a => { a.volume = 0; a.pause(); });
-                pair.crossing = false;
-                return;
-            }
-
-            pair.players.forEach(a => { a.playbackRate = Math.max(0.65, Math.min(1.8, hizOrani || 1)); });
-            if (current.paused && now - pair.lastAttempt > 800) {
-                pair.lastAttempt = now;
-                current.play().catch(() => {});
-            }
-
-            if (!pair.crossing && Number.isFinite(current.duration) && current.duration > 1 &&
-                current.duration - current.currentTime < 0.48) {
-                pair.crossing = true;
-                pair.crossAt = now;
-                next.currentTime = 0;
-                next.play().catch(() => { pair.crossing = false; });
-            }
-
-            if (pair.crossing) {
-                const mix = Math.max(0, Math.min(1, (now - pair.crossAt) / 420));
-                current.volume = hedef * (1 - mix);
-                next.volume = hedef * mix;
-                if (mix >= 1) {
-                    current.pause();
-                    current.currentTime = 0;
-                    pair.index = nextIndex;
-                    pair.crossing = false;
-                    next.volume = hedef;
-                }
-            } else {
-                current.volume = hedef;
-                next.volume = 0;
-            }
-        };
-
         function sesiBaslat() {
             if (ses) {
-                const bekliyor = window.haritaAcik || (window.oyunDurduMu && window.oyunDurduMu());
-                if (ses.ctx.state === 'suspended' && !bekliyor) ses.ctx.resume();
+                if (ses.ctx.state === 'suspended') ses.ctx.resume().catch(() => {});
                 return;
             }
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
 
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const ana = ctx.createGain();
-            ana.gain.value = 0;
+            ana.gain.value = 0.68;
             ana.connect(ctx.destination);
 
+            // Yumuşak rölanti + devirle yükselen dört silindirli motor harmonikleri.
+            const motorBus = ctx.createGain();
+            motorBus.gain.value = 0.34;
+            const motorFilter = ctx.createBiquadFilter();
+            motorFilter.type = 'lowpass';
+            motorFilter.frequency.value = 1250;
+            motorFilter.Q.value = 0.72;
+            const motorSaturation = ctx.createWaveShaper();
+            const motorCurve = new Float32Array(1024);
+            for (let i = 0; i < motorCurve.length; i++) {
+                const x = (i / (motorCurve.length - 1)) * 2 - 1;
+                motorCurve[i] = Math.tanh(x * 1.65);
+            }
+            motorSaturation.curve = motorCurve;
+            motorSaturation.oversample = '2x';
+            motorBus.connect(motorSaturation);
+            motorSaturation.connect(motorFilter);
+            motorFilter.connect(ana);
+
+            const motorPartials = [1, 2, 3, 4, 5, 6];
+            const motorLevels = [0.55, 0.23, 0.12, 0.065, 0.035, 0.018];
+            const motorOscs = motorPartials.map((partial, i) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = i === 0 ? 'triangle' : (i === 2 || i === 4 ? 'sawtooth' : 'triangle');
+                gain.gain.value = motorLevels[i];
+                osc.connect(gain);
+                gain.connect(motorBus);
+                osc.start();
+                return osc;
+            });
+
+            // Mekanik titreşim ve emiş sesi için filtrelenmiş düşük seviyeli hava katmanı.
             const vitesGain = ctx.createGain();
-            vitesGain.gain.value = 1;
+            vitesGain.gain.value = 0.22;
             vitesGain.connect(ana);
-
             const titresim = ctx.createGain();
-            titresim.gain.value = 0.8;
+            titresim.gain.value = 0.5;
             titresim.connect(vitesGain);
-
             const filtre = ctx.createBiquadFilter();
             filtre.type = 'lowpass';
-            filtre.frequency.value = 600;
-            filtre.Q.value = 1.5;
+            filtre.frequency.value = 900;
+            filtre.Q.value = 0.8;
             filtre.connect(titresim);
 
             const bozucu = ctx.createWaveShaper();
             const egri = new Float32Array(256);
-            for (let i = 0; i < 256; i++) {
-                egri[i] = Math.tanh((i / 128 - 1) * 2);
-            }
+            for (let i = 0; i < 256; i++) egri[i] = Math.tanh((i / 128 - 1) * 1.35);
             bozucu.curve = egri;
             bozucu.connect(filtre);
 
-            const o1 = ctx.createOscillator(); o1.type = 'sawtooth';
-            const o2 = ctx.createOscillator(); o2.type = 'square';
-            const o3 = ctx.createOscillator(); o3.type = 'sawtooth';
-            const g1 = ctx.createGain(); g1.gain.value = 0.5;
-            const g2 = ctx.createGain(); g2.gain.value = 0.3;
-            const g3 = ctx.createGain(); g3.gain.value = 0.2;
+            const o1 = ctx.createOscillator(); o1.type = 'triangle';
+            const o2 = ctx.createOscillator(); o2.type = 'sawtooth';
+            const o3 = ctx.createOscillator(); o3.type = 'triangle';
+            const g1 = ctx.createGain(); g1.gain.value = 0.16;
+            const g2 = ctx.createGain(); g2.gain.value = 0.07;
+            const g3 = ctx.createGain(); g3.gain.value = 0.035;
             o1.connect(g1); g1.connect(bozucu);
             o2.connect(g2); g2.connect(bozucu);
             o3.connect(g3); g3.connect(bozucu);
 
-            const uzunluk = ctx.sampleRate * 2;
+            const uzunluk = ctx.sampleRate * 3;
             const tampon = ctx.createBuffer(1, uzunluk, ctx.sampleRate);
             const veri = tampon.getChannelData(0);
-            for (let i = 0; i < uzunluk; i++) veri[i] = Math.random() * 2 - 1;
+            let pembe = 0;
+            for (let i = 0; i < uzunluk; i++) {
+                const beyaz = Math.random() * 2 - 1;
+                pembe = pembe * 0.985 + beyaz * 0.15;
+                veri[i] = beyaz * 0.42 + pembe * 0.9;
+            }
             const gurultu = ctx.createBufferSource();
             gurultu.buffer = tampon;
             gurultu.loop = true;
             const gFiltre = ctx.createBiquadFilter();
             gFiltre.type = 'bandpass';
-            gFiltre.frequency.value = 500;
+            gFiltre.frequency.value = 720;
+            gFiltre.Q.value = 0.65;
             const gSes = ctx.createGain();
-            gSes.gain.value = 0;
+            gSes.gain.value = 0.002;
             gurultu.connect(gFiltre); gFiltre.connect(gSes); gSes.connect(vitesGain);
 
             const lfo = ctx.createOscillator();
             lfo.type = 'sine';
-            lfo.frequency.value = 30;
+            lfo.frequency.value = 24;
             const lfoGuc = ctx.createGain();
-            lfoGuc.gain.value = 0.25;
+            lfoGuc.gain.value = 0.035;
             lfo.connect(lfoGuc); lfoGuc.connect(titresim.gain);
 
-            const lKaynak = ctx.createBufferSource();
-            lKaynak.buffer = tampon;
-            lKaynak.loop = true;
-            const lFiltre = ctx.createBiquadFilter();
-            lFiltre.type = 'bandpass';
-            lFiltre.frequency.value = 1800;
-            lFiltre.Q.value = 3;
-            const lastikGain = ctx.createGain();
-            lastikGain.gain.value = 0;
-            lKaynak.connect(lFiltre); lFiltre.connect(lastikGain); lastikGain.connect(ctx.destination);
+            const lastikKaynak = ctx.createBufferSource();
+            lastikKaynak.buffer = tampon; lastikKaynak.loop = true;
+            const lastikFiltre = ctx.createBiquadFilter();
+            lastikFiltre.type = 'bandpass'; lastikFiltre.frequency.value = 1450; lastikFiltre.Q.value = 0.7;
+            const lastikGain = ctx.createGain(); lastikGain.gain.value = 0;
+            lastikKaynak.connect(lastikFiltre); lastikFiltre.connect(lastikGain); lastikGain.connect(ctx.destination);
 
-            const nKaynak = ctx.createBufferSource();
-            nKaynak.buffer = tampon;
-            nKaynak.loop = true;
-            const nFiltre = ctx.createBiquadFilter();
-            nFiltre.type = 'bandpass';
-            nFiltre.frequency.value = 700;
-            nFiltre.Q.value = 0.8;
-            const nitroGain = ctx.createGain();
-            nitroGain.gain.value = 0;
-            nKaynak.connect(nFiltre); nFiltre.connect(nitroGain); nitroGain.connect(ctx.destination);
+            const nitroKaynak = ctx.createBufferSource();
+            nitroKaynak.buffer = tampon; nitroKaynak.loop = true;
+            const nitroFiltre = ctx.createBiquadFilter();
+            nitroFiltre.type = 'bandpass'; nitroFiltre.frequency.value = 850; nitroFiltre.Q.value = 0.65;
+            const nitroGain = ctx.createGain(); nitroGain.gain.value = 0;
+            nitroKaynak.connect(nitroFiltre); nitroFiltre.connect(nitroGain); nitroGain.connect(ctx.destination);
 
-            o1.start(); o2.start(); o3.start(); gurultu.start(); lfo.start(); lKaynak.start(); nKaynak.start();
-            ses = { ctx, ana, vitesGain, filtre, o1, o2, o3, gSes, lfo, lfoGuc, tampon, lastikGain, nitroGain };
-            ses.motorIdlePair = window.sehirAudioLoopKur('https://sfxmint.com/dl/mechanical-engine-88.mp3');
-            ses.motorDrivePair = window.sehirAudioLoopKur('https://sfxmint.com/dl/mechanical-engine-87.mp3');
-            // Devam ettirme gecikmeli tamamlanırsa, menü ya da harita açıkken ses çalmasın
+            o1.start(); o2.start(); o3.start();
+            gurultu.start(); lfo.start(); lastikKaynak.start(); nitroKaynak.start();
+
+            ses = { ctx, ana, motorBus, motorFilter, motorOscs, vitesGain, filtre, o1, o2, o3,
+                gSes, lfo, lfoGuc, tampon, lastikGain, nitroGain };
             ctx.addEventListener('statechange', () => {
-                if (ctx.state === 'running' && (window.haritaAcik || (window.oyunDurduMu && window.oyunDurduMu()))) ctx.suspend();
+                if (ctx.state === 'running' &&
+                    (window.haritaAcik || (window.oyunDurduMu && window.oyunDurduMu()))) ctx.suspend();
             });
         }
 
@@ -6806,22 +6761,21 @@ const OzelArabalar = (() => {
             oncekiVites = vites;
 
             const gaz = (keys.w || nitroAktif || (keys.s && speed <= 0)) ? 1 : 0;
-            const f = devir / 60;
-            ses.o1.frequency.setTargetAtTime(f, t, 0.045);
-            ses.o2.frequency.setTargetAtTime(f * 2, t, 0.045);
-            ses.o3.frequency.setTargetAtTime(f * 4.01, t, 0.045);
-            ses.lfo.frequency.setTargetAtTime(devir / 30, t, 0.04);
-            ses.lfoGuc.gain.setTargetAtTime(0.035 + Math.max(0, 0.025 - devir / 300000), t, 0.08);
-            ses.filtre.frequency.setTargetAtTime(420 + f * 5 + gaz * 1050, t, 0.08);
-            ses.gSes.gain.setTargetAtTime(0.004 + gaz * 0.018 * (devir / 7000), t, 0.08);
+            const atesleme = Math.max(24, devir / 30);
+            ses.motorOscs.forEach((osc, i) => {
+                osc.frequency.setTargetAtTime(atesleme * (i + 1), t, 0.055);
+            });
+            ses.motorBus.gain.setTargetAtTime(0.30 + gaz * 0.12, t, 0.09);
+            ses.motorFilter.frequency.setTargetAtTime(680 + gaz * 520 + (devir / 7000) * 650, t, 0.08);
 
-            // Gerçek zamanlı devir takibi: rölanti ve sürüş motoru yumuşakça karışır.
-            const oyunBeklemede = window.haritaAcik || (window.oyunDurduMu && window.oyunDurduMu());
-            const surusKarismi = THREE.MathUtils.clamp((h - 3) / 22, 0, 1);
-            const motorHizi = THREE.MathUtils.clamp(0.82 + devir / 9000 * 0.48, 0.82, 1.52);
-            window.sehirAudioLoopGuncelle(ses.motorIdlePair, oyunBeklemede ? 0 : 0.30 * (1 - surusKarismi * 0.88), motorHizi * 0.92);
-            window.sehirAudioLoopGuncelle(ses.motorDrivePair, oyunBeklemede ? 0 : (0.08 + surusKarismi * 0.38 + gaz * 0.10), motorHizi);
-            ses.ana.gain.setTargetAtTime((ses.motorDrivePair.failed || ses.motorIdlePair.failed) ? 0.12 : (0.035 + gaz * 0.025), t, 0.1);
+            ses.o1.frequency.setTargetAtTime(atesleme * 0.5, t, 0.06);
+            ses.o2.frequency.setTargetAtTime(atesleme * 1.5, t, 0.06);
+            ses.o3.frequency.setTargetAtTime(atesleme * 3.2, t, 0.06);
+            ses.lfo.frequency.setTargetAtTime(devir / 38, t, 0.06);
+            ses.lfoGuc.gain.setTargetAtTime(0.025 + gaz * 0.018, t, 0.08);
+            ses.filtre.frequency.setTargetAtTime(360 + devir / 7 + gaz * 420, t, 0.08);
+            ses.gSes.gain.setTargetAtTime(0.002 + gaz * 0.012 * (devir / 7000), t, 0.08);
+            ses.ana.gain.setTargetAtTime(0.58 + gaz * 0.10, t, 0.1);
         }
 
         // ===================== KAMERA (MODLAR + FARE BAKIŞ) =====================
@@ -8202,40 +8156,89 @@ const Gorevler = (() => {
     })();
 
     // Ses: yağmur hışırtısı, rüzgâr ve gök gürültüsü (ana ses seviyesi ayarına bağlıdır)
+    // Yerel Web Audio hava sesleri: internetten ses dosyası yüklemez.
     let havaSes = null, havaSesKontrol = 0;
     function havaSesiKur() {
         if (havaSes) return havaSes;
-        havaSes = {};
         try {
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
-            const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = buf.getChannelData(0);
-            for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-            const kaynak = ctx.createBufferSource(); kaynak.buffer = buf; kaynak.loop = true;
-            const yf = ctx.createBiquadFilter(); yf.type = 'bandpass'; yf.frequency.value = 3200; yf.Q.value = 0.45;
+            const uzunluk = ctx.sampleRate * 3;
+            const buf = ctx.createBuffer(1, uzunluk, ctx.sampleRate);
+            const d = buf.getChannelData(0);
+            let pembe = 0;
+            for (let i = 0; i < d.length; i++) {
+                const beyaz = Math.random() * 2 - 1;
+                pembe = pembe * 0.988 + beyaz * 0.12;
+                d[i] = beyaz * 0.32 + pembe * 1.1;
+            }
+
+            const yagmurKaynak = ctx.createBufferSource();
+            yagmurKaynak.buffer = buf; yagmurKaynak.loop = true;
+            const yagmurLP = ctx.createBiquadFilter();
+            yagmurLP.type = 'lowpass'; yagmurLP.frequency.value = 8500;
             const yg = ctx.createGain(); yg.gain.value = 0;
-            const rf = ctx.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 520;
+            const yagmurGovde = ctx.createBiquadFilter();
+            yagmurGovde.type = 'bandpass'; yagmurGovde.frequency.value = 2300; yagmurGovde.Q.value = 0.55;
+            const ygGovde = ctx.createGain(); ygGovde.gain.value = 0;
+            yagmurKaynak.connect(yagmurLP); yagmurLP.connect(yg); yg.connect(ctx.destination);
+            yagmurKaynak.connect(yagmurGovde); yagmurGovde.connect(ygGovde); ygGovde.connect(ctx.destination);
+            yagmurKaynak.start();
+
+            const ruzgarKaynak = ctx.createBufferSource();
+            ruzgarKaynak.buffer = buf; ruzgarKaynak.loop = true;
+            const ruzgarLP = ctx.createBiquadFilter();
+            ruzgarLP.type = 'lowpass'; ruzgarLP.frequency.value = 520;
             const rg = ctx.createGain(); rg.gain.value = 0;
-            kaynak.connect(yf); yf.connect(yg); yg.connect(ctx.destination);
-            kaynak.connect(rf); rf.connect(rg); rg.connect(ctx.destination);
-            kaynak.start();
-            havaSes = { ctx, buf, yg, rg };
-            havaSes.yagmurParca = window.sehirAudioLoopKur('https://sfxmint.com/dl/ambience-rain-64.mp3');
-            havaSes.karParca = window.sehirAudioLoopKur('https://sfxmint.com/dl/blizzard-wind-04.mp3');
-        } catch (e) {}
+            ruzgarKaynak.connect(ruzgarLP); ruzgarLP.connect(rg); rg.connect(ctx.destination);
+            ruzgarKaynak.start();
+
+            const howl = ctx.createOscillator();
+            howl.type = 'sine'; howl.frequency.value = 145;
+            const howlFilter = ctx.createBiquadFilter();
+            howlFilter.type = 'bandpass'; howlFilter.frequency.value = 260; howlFilter.Q.value = 1.2;
+            const howlGain = ctx.createGain(); howlGain.gain.value = 0;
+            howl.connect(howlFilter); howlFilter.connect(howlGain); howlGain.connect(ctx.destination);
+            howl.start();
+
+            havaSes = { ctx, buf, yg, ygGovde, rg, howlGain, howl, damlaSayac: 0 };
+        } catch (e) {
+            havaSes = { ctx: null };
+        }
         return havaSes;
     }
+
+    function yagmurDamla(s, guc) {
+        if (!s || !s.ctx || guc <= 0) return;
+        const c = s.ctx, t = c.currentTime;
+        const kaynak = c.createBufferSource();
+        kaynak.buffer = s.buf;
+        const f = c.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.value = 900 + Math.random() * 2600;
+        f.Q.value = 0.8 + Math.random() * 1.4;
+        const g = c.createGain();
+        const tepe = (0.012 + Math.random() * 0.025) * guc;
+        const sure = 0.045 + Math.random() * 0.09;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, tepe), t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + sure);
+        kaynak.connect(f); f.connect(g); g.connect(c.destination);
+        kaynak.start(t, Math.random() * 2.7);
+        kaynak.stop(t + sure + 0.01);
+    }
+
     function gokGurulduSesi() {
         const s = havaSesiKur();
         if (!s.ctx) return;
         const c = s.ctx, t = c.currentTime;
         const kaynak = c.createBufferSource(); kaynak.buffer = s.buf;
-        const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 230;
+        const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 170;
         const g = c.createGain();
         g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(1.0, t + 0.1);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 3.2);
+        g.gain.exponentialRampToValueAtTime(0.22, t + 0.18);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 4.8);
         kaynak.connect(f); f.connect(g); g.connect(c.destination);
-        kaynak.start(t); kaynak.stop(t + 3.3);
+        kaynak.start(t); kaynak.stop(t + 4.9);
     }
 
     function havaSec() {
@@ -8322,16 +8325,30 @@ const Gorevler = (() => {
 
         // Ses
         if (yagS > 0.02 || karS > 0.02) havaSesiKur();
+        if (yagS > 0.02 || karS > 0.02 || firtS > 0.02) havaSesiKur();
         if (havaSes && havaSes.ctx) {
-            // İnce prosedürel katman arka planda kalır; ana yağmur/kar sesi ayrı kayıttan gelir.
-            const hedefYag = durdu ? 0 : 0.045 * yagS, hedefRuz = durdu ? 0 : 0.035 * karS + 0.10 * firtS;
-            havaSes.yg.gain.setTargetAtTime(hedefYag, havaSes.ctx.currentTime, 0.22);
-            havaSes.rg.gain.setTargetAtTime(hedefRuz, havaSes.ctx.currentTime, 0.32);
-            window.sehirAudioLoopGuncelle(havaSes.yagmurParca, durdu ? 0 : Math.min(0.72, yagS * 0.72), 1);
-            window.sehirAudioLoopGuncelle(havaSes.karParca, durdu ? 0 : Math.min(0.50, karS * 0.38 + firtS * 0.18), 1);
-            if (!durdu && havaSes.ctx.state === 'suspended' && performance.now() - havaSesKontrol > 1000) {
+            const c = havaSes.ctx, t = c.currentTime;
+            const hedefYag = durdu ? 0 : 0.19 * yagS;
+            const hedefGovde = durdu ? 0 : 0.13 * yagS;
+            const hedefRuz = durdu ? 0 : 0.17 * karS + 0.12 * firtS;
+            const hedefHowl = durdu ? 0 : 0.018 * karS + 0.065 * firtS;
+            havaSes.yg.gain.setTargetAtTime(hedefYag, t, 0.28);
+            havaSes.ygGovde.gain.setTargetAtTime(hedefGovde, t, 0.24);
+            havaSes.rg.gain.setTargetAtTime(hedefRuz, t, 0.45);
+            havaSes.howlGain.gain.setTargetAtTime(hedefHowl, t, 0.65);
+            havaSes.howl.frequency.setTargetAtTime(115 + 95 * firtS + 45 * Math.sin(havaZamani * 0.35), t, 0.6);
+
+            if (!durdu && yagS > 0.08) {
+                havaSes.damlaSayac -= dt;
+                const damlaHizi = 4 + yagS * 22;
+                while (havaSes.damlaSayac <= 0) {
+                    yagmurDamla(havaSes, yagS);
+                    havaSes.damlaSayac += 1 / damlaHizi;
+                }
+            }
+            if (!durdu && c.state === 'suspended' && performance.now() - havaSesKontrol > 500) {
                 havaSesKontrol = performance.now();
-                havaSes.ctx.resume().catch(() => {});
+                c.resume().catch(() => {});
             }
         }
     }
@@ -8442,7 +8459,6 @@ const Gorevler = (() => {
     function sesUygula() {
         sesDugumleri.forEach(d => d.gain.value = sesSeviyesi);
     }
-    window.oyunSesVolumuAl = () => sesSeviyesi;
 
     let durduruldu = true;
     let oyunBasladi = false;
