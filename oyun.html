@@ -4949,7 +4949,8 @@ const OzelArabalar = (() => {
         const nitroAzamiHiz = () => araba().nitro + kayit.seviyeler.motor * 2;
         const ivmeCarpani = () => araba().ivme * (1 + kayit.seviyeler.hizlanma * 0.1);
         const nitroTuketim = () => 28 * (1 - kayit.seviyeler.nitro * 0.1);
-        const nitroDolum = () => 7 + kayit.seviyeler.nitro * 1.4;
+        // Nitro yavaş dolar: temel 1.5%/sn, yükseltmelerle en fazla 2.55%/sn.
+        const nitroDolum = () => 1.5 + kayit.seviyeler.nitro * 0.35;
         const hasarCarpani = () => araba().hasar * (1 - kayit.seviyeler.zirh * 0.11);
 
         function renkUygula(no = kayit.renk) {
@@ -7010,15 +7011,18 @@ const OzelArabalar = (() => {
             const motorGucu = oyun.can < 35 ? 0.75 : 1;
             const maxSpeed = azamiHiz() * motorGucu;
             elFreni = keys[' '];
-            nitroAktif = keys.shift && nitro > 0 && speed > -0.5 && !elFreni;
+            // Nitro %30 seviyesine gelince kapanır. Tuş basılı tutulursa dolum başlamaz;
+            // oyuncu Shift'i bırakınca depo yavaşça yeniden dolar.
+            const nitroEsigi = 30;
+            nitroAktif = keys.shift && nitro > nitroEsigi && speed > -0.5 && !elFreni;
 
             if (nitroAktif) {
-                nitro = Math.max(0, nitro - nitroTuketim() * delta);
+                nitro = Math.max(nitroEsigi, nitro - nitroTuketim() * delta);
                 const tavan = nitroAzamiHiz() * motorGucu;
                 if (speed < tavan) speed = Math.min(tavan, speed + (vitesIvme[vites] * ivmeCarpani() + 16) * delta);
                 else speed = Math.max(tavan, speed - 8 * delta);
             } else {
-                nitro = Math.min(100, nitro + nitroDolum() * delta);
+                if (!keys.shift) nitro = Math.min(100, nitro + nitroDolum() * delta);
                 if (keys.w) {
                     if (speed < maxSpeed) speed = Math.min(maxSpeed, speed + vitesIvme[vites] * ivmeCarpani() * delta);
                 } else if (keys.s) {
