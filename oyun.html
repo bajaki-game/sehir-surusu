@@ -6579,6 +6579,78 @@ const OzelArabalar = (() => {
 
         // ===================== MOTOR SESİ =====================
         let ses = null;
+
+        // CC0 ses dosyalarını kesintisiz geçişle döndüren küçük ses oynatıcısı.
+        // Harici ses yüklenemezse mevcut Web Audio motoru yedek olarak kalır.
+        window.sehirAudioLoopKur = function(url) {
+            const pair = { players: [new Audio(url), new Audio(url)], index: 0, crossing: false,
+                crossAt: 0, lastAttempt: 0, failed: false, targetVolume: 0 };
+            pair.players.forEach((audio, index) => {
+                audio.preload = 'auto';
+                audio.loop = false;
+                audio.volume = 0;
+                audio.addEventListener('error', () => { pair.failed = true; });
+                audio.addEventListener('ended', () => {
+                    if (pair.crossing || pair.failed || pair.index !== index || pair.targetVolume <= 0.001) return;
+                    const nextIndex = 1 - index;
+                    pair.index = nextIndex;
+                    const next = pair.players[nextIndex];
+                    next.currentTime = 0;
+                    next.volume = pair.targetVolume;
+                    pair.lastAttempt = performance.now();
+                    next.play().catch(() => {});
+                });
+            });
+            return pair;
+        };
+
+        window.sehirAudioLoopGuncelle = function(pair, hedefSes, hizOrani) {
+            if (!pair || pair.failed) return;
+            const now = performance.now();
+            const master = typeof window.oyunSesVolumuAl === 'function' ? window.oyunSesVolumuAl() : 0.8;
+            const hedef = Math.max(0, Math.min(1, hedefSes)) * Math.max(0, Math.min(1, master));
+            pair.targetVolume = hedef;
+            const current = pair.players[pair.index];
+            const nextIndex = 1 - pair.index;
+            const next = pair.players[nextIndex];
+
+            if (hedef <= 0.001) {
+                pair.players.forEach(a => { a.volume = 0; a.pause(); });
+                pair.crossing = false;
+                return;
+            }
+
+            pair.players.forEach(a => { a.playbackRate = Math.max(0.65, Math.min(1.8, hizOrani || 1)); });
+            if (current.paused && now - pair.lastAttempt > 800) {
+                pair.lastAttempt = now;
+                current.play().catch(() => {});
+            }
+
+            if (!pair.crossing && Number.isFinite(current.duration) && current.duration > 1 &&
+                current.duration - current.currentTime < 0.48) {
+                pair.crossing = true;
+                pair.crossAt = now;
+                next.currentTime = 0;
+                next.play().catch(() => { pair.crossing = false; });
+            }
+
+            if (pair.crossing) {
+                const mix = Math.max(0, Math.min(1, (now - pair.crossAt) / 420));
+                current.volume = hedef * (1 - mix);
+                next.volume = hedef * mix;
+                if (mix >= 1) {
+                    current.pause();
+                    current.currentTime = 0;
+                    pair.index = nextIndex;
+                    pair.crossing = false;
+                    next.volume = hedef;
+                }
+            } else {
+                current.volume = hedef;
+                next.volume = 0;
+            }
+        };
+
         function sesiBaslat() {
             if (ses) {
                 const bekliyor = window.haritaAcik || (window.oyunDurduMu && window.oyunDurduMu());
@@ -6668,6 +6740,8 @@ const OzelArabalar = (() => {
 
             o1.start(); o2.start(); o3.start(); gurultu.start(); lfo.start(); lKaynak.start(); nKaynak.start();
             ses = { ctx, ana, vitesGain, filtre, o1, o2, o3, gSes, lfo, lfoGuc, tampon, lastikGain, nitroGain };
+            ses.motorIdlePair = window.sehirAudioLoopKur('https://sfxmint.com/dl/mechanical-engine-88.mp3');
+            ses.motorDrivePair = window.sehirAudioLoopKur('https://sfxmint.com/dl/mechanical-engine-87.mp3');
             // Devam ettirme gecikmeli tamamlanırsa, menü ya da harita açıkken ses çalmasın
             ctx.addEventListener('statechange', () => {
                 if (ctx.state === 'running' && (window.haritaAcik || (window.oyunDurduMu && window.oyunDurduMu()))) ctx.suspend();
@@ -6732,15 +6806,22 @@ const OzelArabalar = (() => {
             oncekiVites = vites;
 
             const gaz = (keys.w || nitroAktif || (keys.s && speed <= 0)) ? 1 : 0;
-            const f = devir / 12;
-            ses.o1.frequency.setTargetAtTime(f, t, 0.02);
-            ses.o2.frequency.setTargetAtTime(f * 0.5, t, 0.02);
-            ses.o3.frequency.setTargetAtTime(f * 2.005, t, 0.02);
-            ses.lfo.frequency.setTargetAtTime(devir / 30, t, 0.02);
-            ses.lfoGuc.gain.setTargetAtTime(Math.max(0, 0.35 - devir / 8000), t, 0.05);
-            ses.filtre.frequency.setTargetAtTime(f * 3 + 200 + gaz * 900, t, 0.05);
-            ses.gSes.gain.setTargetAtTime(0.015 + gaz * 0.06 * (devir / 7000), t, 0.05);
-            ses.ana.gain.setTargetAtTime(0.1 + gaz * 0.08 + (devir / 7000) * 0.07, t, 0.05);
+            const f = devir / 60;
+            ses.o1.frequency.setTargetAtTime(f, t, 0.045);
+            ses.o2.frequency.setTargetAtTime(f * 2, t, 0.045);
+            ses.o3.frequency.setTargetAtTime(f * 4.01, t, 0.045);
+            ses.lfo.frequency.setTargetAtTime(devir / 30, t, 0.04);
+            ses.lfoGuc.gain.setTargetAtTime(0.035 + Math.max(0, 0.025 - devir / 300000), t, 0.08);
+            ses.filtre.frequency.setTargetAtTime(420 + f * 5 + gaz * 1050, t, 0.08);
+            ses.gSes.gain.setTargetAtTime(0.004 + gaz * 0.018 * (devir / 7000), t, 0.08);
+
+            // Gerçek zamanlı devir takibi: rölanti ve sürüş motoru yumuşakça karışır.
+            const oyunBeklemede = window.haritaAcik || (window.oyunDurduMu && window.oyunDurduMu());
+            const surusKarismi = THREE.MathUtils.clamp((h - 3) / 22, 0, 1);
+            const motorHizi = THREE.MathUtils.clamp(0.82 + devir / 9000 * 0.48, 0.82, 1.52);
+            window.sehirAudioLoopGuncelle(ses.motorIdlePair, oyunBeklemede ? 0 : 0.30 * (1 - surusKarismi * 0.88), motorHizi * 0.92);
+            window.sehirAudioLoopGuncelle(ses.motorDrivePair, oyunBeklemede ? 0 : (0.08 + surusKarismi * 0.38 + gaz * 0.10), motorHizi);
+            ses.ana.gain.setTargetAtTime((ses.motorDrivePair.failed || ses.motorIdlePair.failed) ? 0.12 : (0.035 + gaz * 0.025), t, 0.1);
         }
 
         // ===================== KAMERA (MODLAR + FARE BAKIŞ) =====================
@@ -8138,6 +8219,8 @@ const Gorevler = (() => {
             kaynak.connect(rf); rf.connect(rg); rg.connect(ctx.destination);
             kaynak.start();
             havaSes = { ctx, buf, yg, rg };
+            havaSes.yagmurParca = window.sehirAudioLoopKur('https://sfxmint.com/dl/ambience-rain-64.mp3');
+            havaSes.karParca = window.sehirAudioLoopKur('https://sfxmint.com/dl/blizzard-wind-04.mp3');
         } catch (e) {}
         return havaSes;
     }
@@ -8240,10 +8323,16 @@ const Gorevler = (() => {
         // Ses
         if (yagS > 0.02 || karS > 0.02) havaSesiKur();
         if (havaSes && havaSes.ctx) {
-            const hedefYag = durdu ? 0 : 0.5 * yagS, hedefRuz = durdu ? 0 : 0.16 * karS + 0.3 * firtS;
-            havaSes.yg.gain.value += (hedefYag - havaSes.yg.gain.value) * 0.08;
-            havaSes.rg.gain.value += (hedefRuz - havaSes.rg.gain.value) * 0.08;
-            if (!durdu && havaSes.ctx.state === 'suspended' && performance.now() - havaSesKontrol > 1000) { havaSesKontrol = performance.now(); havaSes.ctx.resume().catch(() => {}); }
+            // İnce prosedürel katman arka planda kalır; ana yağmur/kar sesi ayrı kayıttan gelir.
+            const hedefYag = durdu ? 0 : 0.045 * yagS, hedefRuz = durdu ? 0 : 0.035 * karS + 0.10 * firtS;
+            havaSes.yg.gain.setTargetAtTime(hedefYag, havaSes.ctx.currentTime, 0.22);
+            havaSes.rg.gain.setTargetAtTime(hedefRuz, havaSes.ctx.currentTime, 0.32);
+            window.sehirAudioLoopGuncelle(havaSes.yagmurParca, durdu ? 0 : Math.min(0.72, yagS * 0.72), 1);
+            window.sehirAudioLoopGuncelle(havaSes.karParca, durdu ? 0 : Math.min(0.50, karS * 0.38 + firtS * 0.18), 1);
+            if (!durdu && havaSes.ctx.state === 'suspended' && performance.now() - havaSesKontrol > 1000) {
+                havaSesKontrol = performance.now();
+                havaSes.ctx.resume().catch(() => {});
+            }
         }
     }
 
@@ -8353,6 +8442,7 @@ const Gorevler = (() => {
     function sesUygula() {
         sesDugumleri.forEach(d => d.gain.value = sesSeviyesi);
     }
+    window.oyunSesVolumuAl = () => sesSeviyesi;
 
     let durduruldu = true;
     let oyunBasladi = false;
