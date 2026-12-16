@@ -5397,6 +5397,7 @@ const OzelArabalar = (() => {
 
         function takipBitir() {
             oyun.takip = false;
+            oyun.ortak = false;
             oyun.saklaniyor = null;
             oyun.seviye = 0;
             oyun.kacis = oyun.yakalanma = oyun.birikim = 0;
@@ -5453,6 +5454,9 @@ const OzelArabalar = (() => {
             if (!oyun.takip) {
                 if (Math.abs(speed) * 3.6 > HIZ_LIMIT_KMH && polisAraclari.some(v => v.aktif && polisGoruyor(v))) {
                     takipBaslat('HIZ İHLALİ! Polis peşinde!');
+                } else if (window.ortakTakipVarMi && window.ortakTakipVarMi()) {
+                    takipBaslat('Arkadaşının peşindeki polis seni de gördü!');
+                    oyun.ortak = true;
                 }
                 return;
             }
@@ -5706,6 +5710,28 @@ const OzelArabalar = (() => {
         }
 
         // Kovalayan veya çarpılıp savrulan araçlar başka araçların içinde kalmasın
+        function sivilleriAyir() {
+            const n = trafik.length;
+            for (let a = 0; a < n; a++) {
+                const u = trafik[a];
+                if (u.kukla || u.kovaliyor || u.donus) continue;
+                const up = u.grup.position;
+                for (let b = a + 1; b < n; b++) {
+                    const v = trafik[b];
+                    if (v.kukla || v.kovaliyor || v.donus) continue;
+                    const vp = v.grup.position;
+                    if (Math.abs(up.x - vp.x) > 15 || Math.abs(up.z - vp.z) > 15) continue;
+                    const it = kutuItmesi(up.x, up.z, u.aci, u.w / 2, u.L / 2, vp.x, vp.z, v.aci, v.w / 2, v.L / 2);
+                    if (!it) continue;
+                    for (const [arac, yon] of [[u, 0.3], [v, -0.3]]) {
+                        const p = arac.grup.position;
+                        const c = binaCoz(p.x + it.x * yon, p.z + it.z * yon, arac.aci, arac.w / 2, arac.L / 2);
+                        p.x = c.x; p.z = c.z;
+                    }
+                }
+            }
+        }
+
         function polisleriAyir() {
             const hareketli = v => v.kovaliyor || Math.abs(v.itmeX) + Math.abs(v.itmeZ) > 0.5;
             for (let a = 0; a < trafik.length; a++) {
@@ -5975,6 +6001,7 @@ const OzelArabalar = (() => {
                 v.grup.rotation.y = v.aci;
                 for (const t of v.tekerler) t.rotation.x += v.hiz * delta / v.tekerR;
             }
+            sivilleriAyir();
             polisleriAyir();
         }
 
@@ -6416,6 +6443,7 @@ const OzelArabalar = (() => {
                     const b = OYUNCU_BOYUT[u.a] || OYUNCU_BOYUT[0];
                     if (u.grup.visible) digerleri.push([u, u.grup.rotation.y, b[0], b[1], u]);
                 }
+                if (window.hayaletPolisListesi) for (const h of window.hayaletPolisListesi()) digerleri.push([h, h.aci, h.w / 2, h.L / 2, null]);
                 for (const [v, va, vw, vl, uzak] of digerleri) {
                     const p = v.grup.position;
                     const it = kutuItmesi(x, z, aci, yw, yl, p.x, p.z, va, vw, vl);
@@ -8518,7 +8546,8 @@ const Gorevler = (() => {
             f: elFreni || (keys.s && speed > 0.5) ? 1 : 0,
             a: kayit.araba, r: kayit.renk, g: kayit.gorunum[kayit.araba],
             p: p ? 1 : 0,
-            s: oyun.takip ? oyun.seviye : 0
+            s: oyun.takip ? oyun.seviye : 0,
+            so: oyun.takip && !oyun.ortak ? oyun.seviye : 0      // yalnızca kendi suçunla başlayan takip (zincirleme başlamasın)
         };
     }
 
@@ -8546,6 +8575,7 @@ const Gorevler = (() => {
             o.hedef = h;
             o.nitro = !!m.n; o.fren = !!m.f; o.durdu = !!m.p;
             o.yildiz = Math.max(0, Math.min(5, sayi(m.s) | 0));
+            o.organik = Math.max(0, Math.min(5, sayi(m.so) | 0));
             o.son = performance.now();
             if (ilk) {
                 o.grup.position.set(h.x, h.y, h.z);
@@ -8626,6 +8656,20 @@ const Gorevler = (() => {
             h.x = sayi(c[i + 1]) / 10; h.z = sayi(c[i + 2]) / 10; h.aci = sayi(c[i + 3]) / 100; h.hiz = sayi(c[i + 4]) / 10; h.t = simdi;
         }
     }
+
+    // Yakındaki bir arkadaşın peşinde polis varsa polis seni de görür (takipler bitince 20 sn bekleme)
+    let ortakBekleme = 0, oncekiTakip = false;
+    window.ortakTakipVarMi = () => {
+        if (!odada() || performance.now() < ortakBekleme) return false;
+        for (const o of oyuncular.values()) {
+            if (o.organik > 0 && o.grup.visible && !o.durdu &&
+                Math.hypot(o.grup.position.x - carGroup.position.x, o.grup.position.z - carGroup.position.z) < 90) return true;
+        }
+        return false;
+    };
+    // Arkadaşının polisleri katıdır: arabanla içlerinden geçemezsin
+    const hayaletListe = [];
+    window.hayaletPolisListesi = () => hayaletListe;
 
     window.trafikKuklaAdimi = (v, delta, uzakta) => {
         const h = v.kuklaHedef, g = v.grup;
@@ -9037,6 +9081,9 @@ const Gorevler = (() => {
         if (sohbetAcik && durduMu()) sohbetKapat();
         const k = 1 - Math.exp(-dt * 12);
         const cakar = Math.sin(simdi / 1000 * 14) > 0;
+        if (oncekiTakip && !oyun.takip) ortakBekleme = simdi + 20000;
+        oncekiTakip = !!oyun.takip;
+        hayaletListe.length = 0;
         for (const g of polisHayaletleri.values()) {
             for (const v of g) {
                 if (!v) continue;
@@ -9051,6 +9098,7 @@ const Gorevler = (() => {
                 v.grup.rotation.y += f * k;
                 const uzak = Math.hypot(p.x - camera.position.x, p.z - camera.position.z);
                 v.grup.visible = uzak < 320;
+                if (v.grup.visible) { v.aci = v.grup.rotation.y; v.hiz = h.hiz; hayaletListe.push(v); }
                 if (v.yakinModel) { v.yakinModel.visible = uzak < 140; v.uzakModel.visible = !v.yakinModel.visible; }
                 v.mavi.material.color.setHex(v.kov && cakar ? 0x64b5f6 : 0x0d47a1);
                 v.kirmizi.material.color.setHex(v.kov && !cakar ? 0xff5252 : 0x7f1d1d);
