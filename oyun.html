@@ -10497,6 +10497,7 @@ const Gorevler = (() => {
     let sonTeslimat = Number(kayit.teslimat) || 0;
     let kaydetSayac = 0;
     let cizSayac = 0;
+    let dirty = false;
     const panel = document.createElement('div');
     panel.id = 'ssDaily';
     panel.setAttribute('aria-label', 'Günlük görevler');
@@ -10553,8 +10554,8 @@ const Gorevler = (() => {
             if (typeof hudGuncelle === 'function') hudGuncelle();
             if (typeof bildir === 'function') bildir('Günlük görev tamamlandı: +' + tl(g.odul), 3.2);
         }
-        kaydet();
-        ciz();
+        dirty = true;
+        if (state.alindi[id]) { kaydet(); dirty = false; ciz(); }
     }
     window.sehirGunlukIlerlet = ilerlet;
     ekler.adim.push(delta => {
@@ -10566,7 +10567,7 @@ const Gorevler = (() => {
         sonTeslimat = simdiTeslimat;
         kaydetSayac += delta;
         cizSayac += delta;
-        if (kaydetSayac >= 2) { kaydetSayac = 0; kaydet(); }
+        if (kaydetSayac >= 2) { kaydetSayac = 0; if (dirty) { kaydet(); dirty = false; } }
         if (cizSayac >= 0.5) { cizSayac = 0; ciz(); }
     });
     ciz();
@@ -10882,7 +10883,11 @@ const Gorevler = (() => {
     };
 
     ekler.adim.push(delta => {
-        if (!race || race.complete) return;
+        if (!race) return;
+        if (race.complete) {
+            if (race.doneAt && Date.now() - race.doneAt > 30000) resetRace();
+            return;
+        }
         const info = raceBilgi();
         const me = benimOyuncum();
         if (!info || !info.bagli || !me) { resetRace(); return; }
@@ -10945,7 +10950,8 @@ const Gorevler = (() => {
     let shuffle = false;
     const $ = id => document.getElementById(id);
     try {
-        const saved = Number(localStorage.getItem('sehirSurusuMusicVol'));
+        const savedText = localStorage.getItem('sehirSurusuMusicVol');
+        const saved = savedText === null ? NaN : Number(savedText);
         if (Number.isFinite(saved)) volume = Math.max(0, Math.min(1, saved));
     } catch (e) {}
     audio.volume = volume;
