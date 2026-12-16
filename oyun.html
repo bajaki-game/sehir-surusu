@@ -10787,7 +10787,7 @@ const Gorevler = (() => {
                 startAt: m.startAt,
                 distance: Math.max(200, Math.min(700, Number(m.distance) || 650)),
                 players: m.players.map(p => ({
-                    id: p.id, name: safeText(p.name), x: p.x, z: p.z,
+                    id: p.id, name: String(p.name || 'Sürücü').slice(0, 40), x: p.x, z: p.z,
                     progress: 0, finished: false, dnf: false, ms: 3600000
                 })),
                 complete: false,
@@ -10864,7 +10864,7 @@ const Gorevler = (() => {
             const back = 3 + row * 4.2;
             return {
                 id: p.id,
-                name: safeText(p.ad),
+                name: String(p.ad || 'Sürücü').slice(0, 40),
                 x: startX + sx * side - fx * back,
                 z: startZ + sz * side - fz * back
             };
@@ -10978,6 +10978,8 @@ const Gorevler = (() => {
         tracks = files.map(f => ({ name: f.name, url: URL.createObjectURL(f) }));
         index = tracks.length ? 0 : -1;
         audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
         $('ssMusicPlay').textContent = 'OYNAT';
         title();
     };
