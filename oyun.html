@@ -5759,15 +5759,15 @@ const OzelArabalar = (() => {
 
         // ===================== POLİSTEN KAÇIŞ =====================
         const HIZ_LIMIT_KMH = 100;
-        const GORME_MESAFESI = 95;
-        const SEVIYE_SURESI = 30;                       // her 30 saniyede bir yıldız
-        const KACIS_SURELERI = [6, 8, 10, 12, 14];      // gözden uzak kalınması gereken süre
-        const POLIS_HIZLARI = [24, 28, 32, 36, 39];
-        const POLIS_ORANI = [0.85, 0.93, 1.0, 1.06, 1.14];   // oyuncunun hızına göre polis hızı (5. seviyede oyuncudan hızlı)
-        const KOVALAYAN_SAYISI = [2, 3, 4, 6, 8];
+        const GORME_MESAFESI = 60;
+        const SEVIYE_SURESI = 45;                       // her 45 saniyede bir yıldız
+        const KACIS_SURELERI = [3, 4, 5, 6, 7];      // gözden uzak kalınması gereken süre
+        const POLIS_HIZLARI = [22, 25, 28, 31, 34];
+        const POLIS_ORANI = [0.75, 0.82, 0.88, 0.93, 1.0];   // oyuncunun hızına göre polis hızı
+        const KOVALAYAN_SAYISI = [2, 2, 3, 4, 6];
         const YAKALANMA_SURESI = 4;
         const DEVRIYE_SAYISI = 4;
-        const SAKLANMA_GORUS = 30;                      // saklanma yerindeyken polisin görebildiği mesafe
+        const SAKLANMA_GORUS = 20;                      // saklanma yerindeyken polisin görebildiği mesafe
 
         const oyun = {
             bitti: false, can: 100, skor: 0, takip: false, isi: 0, seviye: 0, enYuksekSeviye: 0,
@@ -5828,7 +5828,7 @@ const OzelArabalar = (() => {
         function polisGoruyor(v) {
             const d = mesafeOyuncuya(v);
             if (d > GORME_MESAFESI) return false;
-            return d < 14 || !arayaBinaGiriyor(v.grup.position.x, v.grup.position.z, carGroup.position.x, carGroup.position.z);
+            return d < 10 || !arayaBinaGiriyor(v.grup.position.x, v.grup.position.z, carGroup.position.x, carGroup.position.z);
         }
 
         // Yolları takip ederek hedefe giden bir sonraki ara nokta
@@ -6076,7 +6076,7 @@ const OzelArabalar = (() => {
             const sinir = SEHIR + 15;
             oyun.sehirDisi = Math.abs(carGroup.position.x) > sinir || Math.abs(carGroup.position.z) > sinir;
             if (oyun.goruluyor) {
-                oyun.kacis = Math.max(0, oyun.kacis - delta * 4);
+                oyun.kacis = Math.max(0, oyun.kacis - delta * 1.5);
                 oyun.sonGorulen.x = carGroup.position.x;
                 oyun.sonGorulen.z = carGroup.position.z;
                 for (const v of polisAraclari) v.aramaHedefi = null;
@@ -6193,7 +6193,7 @@ const OzelArabalar = (() => {
 
             const azami = POLIS_HIZLARI[oyun.seviye - 1];
             // Polis oyuncunun hızına uyar, geride kalırsa yetişmeye çalışır; 5. seviyede oyuncudan hızlıdır
-            const yetisme = Math.min(14, Math.max(0, (mesafe - 25) * 0.15));
+            const yetisme = Math.min(7, Math.max(0, (mesafe - 25) * 0.1));
             const uyumHizi = Math.min(95, Math.abs(speed) * POLIS_ORANI[oyun.seviye - 1] + 3 + yetisme);
             let hedefHiz = goruyor ? Math.max(12, azami * 0.5, uyumHizi) : azami * 0.85;
             if (Math.abs(fark) > 1.35) hedefHiz = Math.min(hedefHiz, 6.5);
@@ -9168,7 +9168,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 18;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 19;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {
