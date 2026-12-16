@@ -6240,6 +6240,8 @@ const OzelArabalar = (() => {
             hareketAci = 0;
             speed = 0;
             nitro = 100;
+            nitroHazir = true;
+            nitroAktif = false;
             direksiyon = sarsinti = carpmaSayisi = carpmaBekleme = 0;
             yatma = yatmaHiz = egilme = egilmeHiz = ziplama = ziplamaHiz = 0;
             bakisYaw = bakisPitch = 0;
@@ -6534,6 +6536,8 @@ const OzelArabalar = (() => {
         let speed = 0;
         let nitro = 100;
         let nitroAktif = false;
+        // Nitro tamamen boşaldığında, %30'a ulaşana kadar yeniden kullanıma kilitlenir.
+        let nitroHazir = true;
         let elFreni = false;
         const deceleration = 10;
         const rotationSpeed = 2;
@@ -7011,18 +7015,22 @@ const OzelArabalar = (() => {
             const motorGucu = oyun.can < 35 ? 0.75 : 1;
             const maxSpeed = azamiHiz() * motorGucu;
             elFreni = keys[' '];
-            // Nitro %30 seviyesine gelince kapanır. Tuş basılı tutulursa dolum başlamaz;
-            // oyuncu Shift'i bırakınca depo yavaşça yeniden dolar.
+            // Nitro 100'den 0'a kadar harcanır. Tamamen bittikten sonra Shift bırakılmalı
+            // ve depo %30'a ulaşana kadar tekrar kullanıma açılmaz.
             const nitroEsigi = 30;
-            nitroAktif = keys.shift && nitro > nitroEsigi && speed > -0.5 && !elFreni;
+            nitroAktif = keys.shift && nitroHazir && nitro > 0 && speed > -0.5 && !elFreni;
 
             if (nitroAktif) {
-                nitro = Math.max(nitroEsigi, nitro - nitroTuketim() * delta);
+                nitro = Math.max(0, nitro - nitroTuketim() * delta);
+                if (nitro <= 0) nitroHazir = false;
                 const tavan = nitroAzamiHiz() * motorGucu;
                 if (speed < tavan) speed = Math.min(tavan, speed + (vitesIvme[vites] * ivmeCarpani() + 16) * delta);
                 else speed = Math.max(tavan, speed - 8 * delta);
             } else {
-                if (!keys.shift) nitro = Math.min(100, nitro + nitroDolum() * delta);
+                if (!keys.shift) {
+                    nitro = Math.min(100, nitro + nitroDolum() * delta);
+                    if (!nitroHazir && nitro >= nitroEsigi) nitroHazir = true;
+                }
                 if (keys.w) {
                     if (speed < maxSpeed) speed = Math.min(maxSpeed, speed + vitesIvme[vites] * ivmeCarpani() * delta);
                 } else if (keys.s) {
