@@ -5679,8 +5679,8 @@ const OzelArabalar = (() => {
         }
 
         const kucukResimler = new Map();
-        function kucukResim(i) {
-            const anahtar = [i, kayit.renk, kayit.gorunum[i], Object.values(kayit.ayar[i])].join();
+        function kucukResim(i, { gorunum = kayit.gorunum[i], renk = kayit.renk, bakis = 'araba' } = {}) {
+            const anahtar = [i, renk, gorunum, Object.values(kayit.ayar[i]), bakis].join();
             if (kucukResimler.has(anahtar)) return kucukResimler.get(anahtar);
             const en = 440, boy = 260;
             const hedef = new THREE.WebGLRenderTarget(en, boy);
@@ -5689,17 +5689,25 @@ const OzelArabalar = (() => {
             const { govde, tekerlekler } = arabaKur(i);
             kasaG.add(govde);
             grup.add(kasaG, ...tekerlekler.map(t => t.pivot));
-            renkUygula();
-            gorunumUygula(govde, kasaG, grup, tekerlekler, i, kayit.gorunum[i], boyaMat);
+            renkUygula(renk);
+            gorunumUygula(govde, kasaG, grup, tekerlekler, i, gorunum, boyaMat);
             ayarUygula(tekerlekler, kasaG, kayit.ayar[i], 0);
             golgeEkle(grup, 2.9, 5.6);
-            grup.rotation.y = -0.75;
+            // [arabanın dönüşü, kamera yüksekliği, kamera uzaklığı, bakılan yükseklik]
+            const [aci, yuk, uzak, bak] = { araba: [-0.75, 3, 12.5, 0.55], jant: [-1.4, 0.7, 4.2, 0.45], arka: [-2.45, 3.2, 10, 0.8],
+                on: [-0.3, 4.6, 9.5, 0.6], yan: [-1.25, 2.4, 11, 0.7], alt: [-1.0, 3.4, 13, 0.3] }[bakis];
+            grup.rotation.y = aci;
+            const hedefNokta = new THREE.Vector3(0, bak, 0);
+            if (bakis === 'jant') {
+                const t = tekerlekler.find(k => k.x > 0 && k.z > 0);
+                hedefNokta.set(t.x, t.pivot.position.y, t.z).applyAxisAngle(new THREE.Vector3(0, 1, 0), aci);
+            }
             const eskiler = studyoSahne.children.filter(c => c.userData.vitrinArabasi);
             eskiler.forEach(c => { c.visible = false; });
             studyoSahne.add(grup);
             const kamera = new THREE.PerspectiveCamera(24, en / boy, 0.1, 100);
-            kamera.position.set(0, 3, 12.5);
-            kamera.lookAt(0, 0.55, 0);
+            kamera.position.set(hedefNokta.x, yuk, hedefNokta.z + uzak);
+            kamera.lookAt(hedefNokta);
             renderer.setRenderTarget(hedef);
             renderer.render(studyoSahne, kamera);
             const piksel = new Uint8Array(en * boy * 4);
@@ -8910,6 +8918,22 @@ const Gorevler = (() => {
         #menu #garajEkran.arabaModu.sade #garajPanel { display: block; }
         @media (max-width: 860px) { #menu #garajEkran.arabaModu #garajAlt { right: 0; top: 52px; padding: 6px 8px; } #menu #garajEkran.arabaModu #arabaOzellik { top: 150px; width: 180px; } #menu #garajEkran.arabaModu .olcu { height: 22px; font-size: 11px; } #menu #garajEkran.arabaModu #arabaDugme { right: 8px; width: 190px; } }
         @media (max-height: 560px) { #menu #garajEkran.arabaModu #arabaOzellik { top: 100px; } #menu #garajEkran.arabaModu #arabaOzellik h3 { display: none; } #menu #garajEkran.arabaModu .olcu { height: 22px; } }
+        #menu #garajEkran.arabaModu .serit { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 2px; margin: 0; overflow-x: auto; background: #000; pointer-events: auto; }
+        #menu #garajEkran.arabaModu .serit > * { position: relative; flex: 1 0 170px; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; margin: 0; padding: 0 0 6px; border: none; border-top: 4px solid transparent; border-radius: 0; background: #141416; color: #fff; text-align: left; cursor: pointer; font: 14px 'Segoe UI', sans-serif; }
+        #menu #garajEkran.arabaModu .serit > .secili { border-top-color: #fff; background: #35363b; }
+        #menu #garajEkran.arabaModu .serit img { display: block; width: 100%; height: clamp(56px, 14vh, 108px); object-fit: cover; }
+        #menu #garajEkran.arabaModu .serit > * > span { padding: 4px 10px 0; font-weight: 700; }
+        #menu #garajEkran.arabaModu .serit > * > em { padding: 0 10px; min-height: 17px; font-style: normal; font-weight: 700; font-size: 12px; color: #ffca28; }
+        #menu #garajEkran.arabaModu #egzozListe > * { padding: 8px 0; min-height: 70px; }
+        #menu #garajEkran.arabaModu #egzozListe small { display: block; color: #8f99ab; font-size: 11px; }
+        #menu #garajEkran.arabaModu #yukseltmeler > * { padding: 8px 12px; justify-content: space-between; gap: 6px; cursor: default; }
+        #menu #garajEkran.arabaModu .gruplar { position: absolute; left: 0; bottom: calc(clamp(56px, 14vh, 108px) + 66px); display: flex; gap: 2px; padding-left: 22px; pointer-events: auto; }
+        #menu #garajEkran.arabaModu .gruplar button { padding: 8px 16px; border: none; background: rgba(0,0,0,0.8); color: #fff; font: 800 italic 12px 'Segoe UI', sans-serif; text-transform: uppercase; cursor: pointer; }
+        #menu #garajEkran.arabaModu .gruplar button.secili { background: #fff; color: #000; }
+        #menu #garajEkran.arabaModu #ayarListe { position: absolute; top: 112px; left: 0; width: 270px; box-sizing: border-box; max-height: calc(100% - 120px); overflow-y: auto; padding: 6px 16px 12px; background: rgba(0,0,0,0.82); pointer-events: auto; }
+        #menu #garajEkran.arabaModu #denemeKutu { position: absolute; right: 22px; bottom: calc(clamp(56px, 14vh, 108px) + 122px); width: 270px; padding: 8px 10px; background: rgba(0,0,0,0.85); pointer-events: auto; }
+        #menu #garajEkran.arabaModu.sade .serit, #menu #garajEkran.arabaModu.sade .gruplar, #menu #garajEkran.arabaModu.sade #ayarListe, #menu #garajEkran.arabaModu.sade #denemeKutu { display: none; }
+        @media (max-width: 860px) { #menu #garajEkran.arabaModu .gruplar { padding-left: 8px; } #menu #garajEkran.arabaModu #ayarListe { top: 150px; width: 220px; max-height: calc(100% - 160px); } #menu #garajEkran.arabaModu #denemeKutu { right: 8px; width: 210px; } }
         @media (max-height: 560px) { #garajPanel { top: 56px; max-height: calc(100% - 220px); } #menu #garajAlt h2 { display: none; } }
         #denemeKutu { display: none; position: sticky; bottom: 0; z-index: 2; margin-top: 10px; padding: 10px; border-radius: 8px; border: 2px solid #ff6d00; background: #131926; }
         #denemeKutu p { margin: 0 0 8px; font-size: 13px; color: #fff; }
@@ -9048,11 +9072,11 @@ const Gorevler = (() => {
                     <div id="arabaOzellik"></div>
                     <button class="buton ana" id="arabaDugme"></button>
                 </div>
-                <div class="bolum" data-s="renk"><div class="renkler" id="renkSecim"></div></div>
+                <div class="bolum" data-s="renk"><div class="renkler serit" id="renkSecim"></div></div>
                 <div class="bolum" data-s="gorunus efekt"><div id="gorunusListe"></div></div>
                 <div class="bolum" data-s="ayar"><div id="ayarListe"></div></div>
-                <div class="bolum" data-s="egzoz"><div id="egzozListe"></div></div>
-                <div class="bolum" data-s="guc"><div id="yukseltmeler"></div></div>
+                <div class="bolum" data-s="egzoz"><div id="egzozListe" class="serit"></div></div>
+                <div class="bolum" data-s="guc"><div id="yukseltmeler" class="serit"></div></div>
                 <div id="denemeKutu"></div>
             </div>
             <div id="garajAlt">
@@ -9144,7 +9168,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 17;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 18;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {
@@ -9325,7 +9349,7 @@ const Gorevler = (() => {
 
     function egzozCiz() {
         const kutu = document.getElementById('egzozListe');
-        kutu.innerHTML = `<p><b>${araba().ad}</b> egzoz sesi</p>`;
+        kutu.innerHTML = '';
         EGZOZLAR.forEach((e, no) => {
             const b = document.createElement('button');
             b.className = 'arac' + (kayit.egzoz[kayit.araba] === no ? ' secili' : '');
@@ -9371,16 +9395,21 @@ const Gorevler = (() => {
         document.getElementById('bakBtn').textContent = sade ? 'MENÜYE DÖN' : 'ARABAYA BAK';
     };
 
+    const parcaGrubu = { gorunus: 'jant', efekt: 'neon' };
+    const BAKIS = { jant: 'jant', jantRenk: 'jant', spoyler: 'arka', kaput: 'on', neon: 'alt', cam: 'yan' };
+    function acidanBak() {
+        const bakis = sekme === 'ayar' ? 'ayar' : BAKIS[parcaGrubu[sekme]];
+        vitrin.aci = { jant: -1.35, arka: -2.45, on: -0.3, yan: -1.25, alt: -1.0, ayar: -0.25 }[bakis] ?? -0.65;
+    }
+
     function garajiCiz() {
         document.getElementById('garajPara').textContent = `Para: ${para(kayit.para)}`;
         document.querySelectorAll('#sekmeler button').forEach(b => b.classList.toggle('secili', b.dataset.s === sekme));
         document.querySelectorAll('#garajEkran .bolum').forEach(d => d.style.display = d.dataset.s.split(' ').includes(sekme) ? 'block' : 'none');
-        document.getElementById('garajEkran').classList.toggle('arabaModu', sekme === 'arabalar');
+        document.getElementById('garajEkran').classList.add('arabaModu');
         arabalariCiz();
         const secili = document.querySelector('#arabaListe .secili');
         if (secili) secili.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        if (sekme === 'arabalar') vitrinGoster(incelenen);
-        else vitrinGoster(kayit.araba, denenenGorunum(), denenenRenk());
         denemeCiz();
         const renkler = document.getElementById('renkSecim');
         renkler.innerHTML = '';
@@ -9389,7 +9418,7 @@ const Gorevler = (() => {
             const b = document.createElement('button');
             b.className = 'renk' + (denenenRenk() === i ? ' secili' : '');
             b.title = r.ad;
-            b.innerHTML = `<i style="background:#${r.renk.toString(16).padStart(6, '0')}"></i>${alindi ? r.ad : para(r.fiyat)}`;
+            b.innerHTML = sekme === 'renk' ? `<img src="${kucukResim(kayit.araba, { gorunum: denenenGorunum(), renk: i })}" alt=""><span>${r.ad}</span><em>${alindi ? (kayit.renk === i ? 'KULLANILIYOR' : 'SENİN') : para(r.fiyat)}</em>` : '';
             b.onclick = () => {
                 if (alindi) { deneme.renk = null; renkSec(i); }
                 else deneme.renk = deneme.renk === i ? null : i;
@@ -9398,34 +9427,45 @@ const Gorevler = (() => {
             renkler.appendChild(b);
         });
         const gorunus = document.getElementById('gorunusListe');
-        gorunus.innerHTML = `<p><b>${araba().ad}</b> ${sekme === 'efekt' ? 'efektleri' : 'kaportası'}</p>`;
-        GORUNUM_ADLARI.forEach((ad, k) => {
-            if ((ad === 'neon' || ad === 'cam') !== (sekme === 'efekt')) return;
-            const grup = GORUNUM[ad];
-            const baslik = document.createElement('h4');
-            baslik.textContent = grup.ad;
+        gorunus.innerHTML = '';
+        if (sekme === 'gorunus' || sekme === 'efekt') {
+            const adlar = sekme === 'efekt' ? ['neon', 'cam'] : ['jant', 'jantRenk', 'spoyler', 'kaput'];
+            const secilen = parcaGrubu[sekme];
+            const k = GORUNUM_ADLARI.indexOf(secilen), grup = GORUNUM[secilen];
+            const gruplar = document.createElement('div');
+            gruplar.className = 'gruplar';
+            adlar.forEach(ad => {
+                const b = document.createElement('button');
+                b.dataset.g = ad;
+                if (ad === secilen) b.className = 'secili';
+                b.textContent = GORUNUM[ad].ad;
+                b.onclick = () => { parcaGrubu[sekme] = ad; acidanBak(); garajiCiz(); };
+                gruplar.appendChild(b);
+            });
             const satir = document.createElement('div');
-            satir.className = 'parcalar';
+            satir.className = 'serit';
             grup.secenekler.forEach((s, no) => {
-                const alindi = !no || kayit.parcalar.includes(ad + ':' + no);
+                const alindi = !no || kayit.parcalar.includes(secilen + ':' + no);
+                const takili = kayit.gorunum[kayit.araba][k] === no;
+                const gorunum = denenenGorunum().slice();
+                gorunum[k] = no;
                 const b = document.createElement('button');
                 if (denenenGorunum()[k] === no) b.className = 'secili';
-                const nokta = s.renk === undefined ? '' : `<i style="background:#${s.renk.toString(16).padStart(6, '0')}"></i>`;
-                b.innerHTML = `${nokta}${s.ad}${alindi ? '' : `<small>${para(s.fiyat)}</small>`}`;
+                b.innerHTML = `<img src="${kucukResim(kayit.araba, { gorunum, renk: denenenRenk(), bakis: BAKIS[secilen] })}" alt=""><span>${s.ad}</span><em>${alindi ? (takili ? 'TAKILI' : '') : para(s.fiyat)}</em>`;
                 b.onclick = () => {
-                    if (alindi) { delete deneme.parca[ad]; gorunumSec(ad, no); }
-                    else if (deneme.parca[ad] === no) delete deneme.parca[ad];
-                    else deneme.parca[ad] = no;
+                    if (alindi) { delete deneme.parca[secilen]; gorunumSec(secilen, no); }
+                    else if (deneme.parca[secilen] === no) delete deneme.parca[secilen];
+                    else deneme.parca[secilen] = no;
                     garajiCiz(); hudGuncelle();
                 };
                 satir.appendChild(b);
             });
-            gorunus.append(baslik, satir);
-        });
+            gorunus.append(gruplar, satir);
+        }
         ayarlariCiz();
         egzozCiz();
         const liste = document.getElementById('yukseltmeler');
-        liste.innerHTML = `<p><b>${araba().ad}</b> yükseltmeleri${aracFullMu(kayit.araba) ? ' · FULL ✔' : ''}</p>`;
+        liste.innerHTML = '';
         for (const ad in YUKSELTMELER) {
             const y = YUKSELTMELER[ad], s = kayit.seviyeler[ad];
             const dolu = s >= YUKSELTME_FIYATLARI.length;
@@ -9439,6 +9479,11 @@ const Gorevler = (() => {
             satir.appendChild(b);
             liste.appendChild(satir);
         }
+        // Resimler çizildikten sonra büyük görünümdeki boya ve parçalar geri yüklenir
+        if (sekme === 'arabalar') vitrinGoster(incelenen);
+        else vitrinGoster(kayit.araba, denenenGorunum(), denenenRenk());
+        const gorunen = document.querySelector(`#garajEkran .bolum[data-s~="${sekme}"] .serit .secili`);
+        if (gorunen) gorunen.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
     window.addEventListener('keydown', e => {
@@ -9461,7 +9506,7 @@ const Gorevler = (() => {
         document.getElementById('bakBtn').textContent = 'ARABAYA BAK';
         vitrin.aci = -0.65;
         garajiCiz(); };
-    document.querySelectorAll('#sekmeler button').forEach(b => b.onclick = () => { sekme = b.dataset.s; incelenen = kayit.araba; onayBekliyor = false; garajiCiz(); });
+    document.querySelectorAll('#sekmeler button').forEach(b => b.onclick = () => { sekme = b.dataset.s; incelenen = kayit.araba; onayBekliyor = false; acidanBak(); garajiCiz(); });
     // Vitrindeki arabayı fareyle ya da parmakla çevir
     menu.addEventListener('pointerdown', e => { if (vitrin.aktif && e.target === menu) { vitrin.surukle = true; vitrin.sonX = e.clientX; } });
     window.addEventListener('pointermove', e => { if (vitrin.surukle) { vitrin.aci += (e.clientX - vitrin.sonX) * 0.01; vitrin.sonX = e.clientX; } });
