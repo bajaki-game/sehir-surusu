@@ -6706,7 +6706,7 @@ const OzelArabalar = (() => {
             if (!ses) return;
             const ctx = ses.ctx;
             const t = ctx.currentTime;
-            const v = Math.min(0.8, 0.15 + guc / 30);
+            const v = Math.min(0.8, 0.15 + guc / 30) * (window.sehirSesAyarlar?.carpma ?? 1);
 
             const kaynak = ctx.createBufferSource();
             kaynak.buffer = ses.tampon;
@@ -6774,7 +6774,7 @@ const OzelArabalar = (() => {
             ses.lfoGuc.gain.setTargetAtTime(0.025 + gaz * 0.018, t, 0.08);
             ses.filtre.frequency.setTargetAtTime(360 + devir / 7 + gaz * 420, t, 0.08);
             ses.gSes.gain.setTargetAtTime(0.002 + gaz * 0.012 * (devir / 7000), t, 0.08);
-            ses.ana.gain.setTargetAtTime(0.58 + gaz * 0.10, t, 0.1);
+            ses.ana.gain.setTargetAtTime((0.58 + gaz * 0.10) * (window.sehirSesAyarlar?.motor ?? 1), t, 0.1);
         }
 
         // ===================== KAMERA (MODLAR + FARE BAKIŞ) =====================
@@ -7170,7 +7170,7 @@ const OzelArabalar = (() => {
             kasa.rotation.set(egilme, 0, yatma);
 
             if (ses) {
-                const lastikSes = THREE.MathUtils.clamp((kayma - 2) * 0.02, 0, 0.12);
+                const lastikSes = THREE.MathUtils.clamp((kayma - 2) * 0.02, 0, 0.12) * (window.sehirSesAyarlar?.lastik ?? 1);
                 ses.lastikGain.gain.setTargetAtTime(lastikSes, ses.ctx.currentTime, 0.05);
             }
 
@@ -7186,7 +7186,7 @@ const OzelArabalar = (() => {
                 a.visible = nitroAktif;
                 if (nitroAktif) a.scale.set(1, 1, 0.7 + Math.random() * 0.6);
             }
-            if (ses) ses.nitroGain.gain.setTargetAtTime(nitroAktif ? 0.14 : 0, ses.ctx.currentTime, 0.08);
+            if (ses) ses.nitroGain.gain.setTargetAtTime(nitroAktif ? 0.14 * (window.sehirSesAyarlar?.nitro ?? 1) : 0, ses.ctx.currentTime, 0.08);
 
             for (const p of dumanParcacik) {
                 if (!p.aktif) continue;
@@ -8216,7 +8216,7 @@ const Gorevler = (() => {
         f.frequency.value = 900 + Math.random() * 2600;
         f.Q.value = 0.8 + Math.random() * 1.4;
         const g = c.createGain();
-        const tepe = (0.012 + Math.random() * 0.025) * guc;
+        const tepe = (0.012 + Math.random() * 0.025) * guc * (window.sehirSesAyarlar?.yagmur ?? 1);
         const sure = 0.045 + Math.random() * 0.09;
         g.gain.setValueAtTime(0.0001, t);
         g.gain.exponentialRampToValueAtTime(Math.max(0.0002, tepe), t + 0.008);
@@ -8234,7 +8234,7 @@ const Gorevler = (() => {
         const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 170;
         const g = c.createGain();
         g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(0.22, t + 0.18);
+        g.gain.exponentialRampToValueAtTime(0.22 * (window.sehirSesAyarlar?.gokgurultusu ?? 1), t + 0.18);
         g.gain.exponentialRampToValueAtTime(0.0001, t + 4.8);
         kaynak.connect(f); f.connect(g); g.connect(c.destination);
         kaynak.start(t); kaynak.stop(t + 4.9);
@@ -8323,14 +8323,14 @@ const Gorevler = (() => {
         scene.fog.near = SIS_YAKIN0 * (1 - 0.8 * yogun);
 
         // Ses
-        if (yagS > 0.02 || karS > 0.02) havaSesiKur();
         if (yagS > 0.02 || karS > 0.02 || firtS > 0.02) havaSesiKur();
         if (havaSes && havaSes.ctx) {
             const c = havaSes.ctx, t = c.currentTime;
-            const hedefYag = durdu ? 0 : 0.19 * yagS;
-            const hedefGovde = durdu ? 0 : 0.13 * yagS;
-            const hedefRuz = durdu ? 0 : 0.17 * karS + 0.12 * firtS;
-            const hedefHowl = durdu ? 0 : 0.018 * karS + 0.065 * firtS;
+            const sesAyar = window.sehirSesAyarlar || {};
+            const hedefYag = durdu ? 0 : 0.19 * yagS * (sesAyar.yagmur ?? 1);
+            const hedefGovde = durdu ? 0 : 0.13 * yagS * (sesAyar.yagmur ?? 1);
+            const hedefRuz = durdu ? 0 : 0.17 * karS * (sesAyar.kar ?? 1) + 0.12 * firtS * (sesAyar.ruzgar ?? 1);
+            const hedefHowl = durdu ? 0 : 0.018 * karS * (sesAyar.kar ?? 1) + 0.065 * firtS * (sesAyar.ruzgar ?? 1);
             havaSes.yg.gain.setTargetAtTime(hedefYag, t, 0.28);
             havaSes.ygGovde.gain.setTargetAtTime(hedefGovde, t, 0.24);
             havaSes.rg.gain.setTargetAtTime(hedefRuz, t, 0.45);
@@ -8441,6 +8441,12 @@ const Gorevler = (() => {
     <script>
 (() => {
     let sesSeviyesi = 0.8;
+    const SES_VARSAYILAN = Object.freeze({
+        motor: 1, yagmur: 1, kar: 1, ruzgar: 1,
+        lastik: 1, nitro: 1, carpma: 1, gokgurultusu: 1
+    });
+    const sesAyarlar = { ...SES_VARSAYILAN };
+    window.sehirSesAyarlar = sesAyarlar;
     const sesDugumleri = [];
     const orjinalHedef = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'destination');
     Object.defineProperty(BaseAudioContext.prototype, 'destination', {
@@ -8526,7 +8532,12 @@ const Gorevler = (() => {
         try {
             const kayit = JSON.parse(localStorage.getItem(ANAHTAR) || 'null');
             if (kayit) {
-                if (typeof kayit.ses === 'number') sesSeviyesi = kayit.ses;
+                if (typeof kayit.ses === 'number') sesSeviyesi = Math.max(0, Math.min(1, kayit.ses));
+                if (kayit.sesler && typeof kayit.sesler === 'object') {
+                    Object.keys(SES_VARSAYILAN).forEach(ad => {
+                        if (typeof kayit.sesler[ad] === 'number') sesAyarlar[ad] = Math.max(0, Math.min(1, kayit.sesler[ad]));
+                    });
+                }
                 if (KALITELER[kayit.kalite]) kalite = kayit.kalite;
                 if (typeof kayit.golge === 'boolean') golge = kayit.golge;
             }
@@ -8534,7 +8545,7 @@ const Gorevler = (() => {
     }
     function ayarlariKaydet() {
         try {
-            localStorage.setItem(ANAHTAR, JSON.stringify({ ses: sesSeviyesi, kalite: kalite, golge: golge }));
+            localStorage.setItem(ANAHTAR, JSON.stringify({ ses: sesSeviyesi, sesler: sesAyarlar, kalite: kalite, golge: golge }));
         } catch (e) {}
     }
 
@@ -8576,6 +8587,8 @@ const Gorevler = (() => {
         #menu .buton.ana { background: linear-gradient(90deg, #ff9100, #ff3d00); }
         #menu .buton.ana:hover { box-shadow: 0 0 24px rgba(255,109,0,0.6); }
         #menu .satir { text-align: left; margin-bottom: 22px; }
+        #menu .sesSatir { margin-bottom: 14px; }
+        #menu #sesEkran .sesSatir label { font-size: 14px; }
         #menu .satir label { display: flex; justify-content: space-between; margin-bottom: 10px; color: #cfd6e2; font-size: 14px; }
         #menu input[type=range] { width: 100%; accent-color: #ff6d00; }
         #menu .secim { display: flex; gap: 8px; }
@@ -8670,9 +8683,11 @@ const Gorevler = (() => {
         <div class="kart" id="ayarEkran" style="display:none">
             <h2>AYARLAR</h2>
             <div class="satir">
-                <label>Ses seviyesi <span id="sesYazi"></span></label>
-                <input type="range" id="sesKaydirici" min="0" max="100">
+                <label>Genel ses seviyesi <span id="sesYazi"></span></label>
+                <input type="range" id="sesKaydirici" min="0" max="100" value="80">
+                <div class="ipucu">Tüm oyun seslerini birlikte ayarlar.</div>
             </div>
+            <button class="buton" id="sesAyarBtn">AYRINTILI SES AYARLARI</button>
             <div class="satir">
                 <label>Grafik kalitesi</label>
                 <div class="secim" id="kaliteSecim">
@@ -8699,6 +8714,45 @@ const Gorevler = (() => {
                 </div>
             </div>
             <button class="buton ana geri">GERİ</button>
+        </div>
+
+        <div class="kart" id="sesEkran" style="display:none">
+            <h2>SES AYARLARI</h2>
+            <div class="ipucu" style="margin:-10px 0 18px">Her sesin seviyesini ayrı ayrı değiştirebilirsin.</div>
+            <div class="satir sesSatir">
+                <label>🚗 Motor <span id="sesYaziMotor"></span></label>
+                <input type="range" min="0" max="100" value="100" data-ses="motor">
+            </div>
+            <div class="satir sesSatir">
+                <label>🌧️ Yağmur <span id="sesYaziYagmur"></span></label>
+                <input type="range" min="0" max="100" value="100" data-ses="yagmur">
+            </div>
+            <div class="satir sesSatir">
+                <label>❄️ Kar <span id="sesYaziKar"></span></label>
+                <input type="range" min="0" max="100" value="100" data-ses="kar">
+            </div>
+            <div class="satir sesSatir">
+                <label>🌬️ Rüzgâr / fırtına <span id="sesYaziRuzgar"></span></label>
+                <input type="range" min="0" max="100" value="100" data-ses="ruzgar">
+            </div>
+            <div class="satir sesSatir">
+                <label>🛞 Lastik <span id="sesYaziLastik"></span></label>
+                <input type="range" min="0" max="100" value="100" data-ses="lastik">
+            </div>
+            <div class="satir sesSatir">
+                <label>🚀 Nitro <span id="sesYaziNitro"></span></label>
+                <input type="range" min="0" max="100" value="100" data-ses="nitro">
+            </div>
+            <div class="satir sesSatir">
+                <label>💥 Çarpışma <span id="sesYaziCarpma"></span></label>
+                <input type="range" min="0" max="100" value="100" data-ses="carpma">
+            </div>
+            <div class="satir sesSatir">
+                <label>⛈️ Gök gürültüsü <span id="sesYaziGokgurultusu"></span></label>
+                <input type="range" min="0" max="100" value="100" data-ses="gokgurultusu">
+            </div>
+            <button class="buton" id="sesSifirlaBtn">VARSAYILAN SESLER</button>
+            <button class="buton ana" id="sesGeriBtn">GERİ</button>
         </div>
 
         <div class="kart" id="garajEkran" style="display:none">
@@ -8791,7 +8845,7 @@ const Gorevler = (() => {
     `;
     document.body.appendChild(menu);
 
-    const ekranlar = ['anaEkran', 'ayarEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
+    const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
     function ekranGoster(id) {
         const garajda = id === 'garajEkran';
         menu.classList.toggle('vitrinli', garajda);
@@ -9008,7 +9062,7 @@ const Gorevler = (() => {
     window.addEventListener('keydown', e => {
         if (e.key !== 'Escape') return;
         if (durduruldu) {
-            const altEkranda = ['nasilEkran', 'ayarEkran', 'cokEkran', 'garajEkran'].some(id => document.getElementById(id).style.display === 'block');
+            const altEkranda = ['nasilEkran', 'ayarEkran', 'sesEkran', 'cokEkran', 'garajEkran'].some(id => document.getElementById(id).style.display === 'block');
             if (kok === 'sonuc' || altEkranda) koke();
             else if (oyunBasladi) menuyuKapat();
         } else {
@@ -9030,6 +9084,11 @@ const Gorevler = (() => {
     document.getElementById('sonucGarajBtn').onclick = garajAc;
     document.getElementById('sonucMenuBtn').onclick = () => { yeniOyun(); oyunBasladi = false; menuyuAc(); };
     document.getElementById('ayarBtn').onclick = () => ekranGoster('ayarEkran');
+    document.getElementById('sesAyarBtn').onclick = () => {
+        ekranGoster('sesEkran');
+        sesKontrolleriniGuncelle();
+    };
+    document.getElementById('sesGeriBtn').onclick = () => ekranGoster('ayarEkran');
     document.getElementById('nasilBtn').onclick = () => ekranGoster('nasilEkran');
     menu.querySelectorAll('.geri').forEach(b => b.onclick = koke);
 
@@ -9039,6 +9098,36 @@ const Gorevler = (() => {
         sesSeviyesi = kaydirici.value / 100;
         sesYazi.textContent = kaydirici.value + '%';
         sesUygula();
+        ayarlariKaydet();
+    };
+
+    function sesKontrolleriniGuncelle() {
+        document.querySelectorAll('#sesEkran [data-ses]').forEach(input => {
+            const ad = input.dataset.ses;
+            const deger = Math.round((sesAyarlar[ad] ?? 1) * 100);
+            input.value = deger;
+            const yazi = document.getElementById('sesYazi' + ad.charAt(0).toUpperCase() + ad.slice(1));
+            if (yazi) yazi.textContent = deger + '%';
+        });
+    }
+
+    document.querySelectorAll('#sesEkran [data-ses]').forEach(input => {
+        input.addEventListener('input', () => {
+            const ad = input.dataset.ses;
+            sesAyarlar[ad] = Math.max(0, Math.min(1, Number(input.value) / 100));
+            const yazi = document.getElementById('sesYazi' + ad.charAt(0).toUpperCase() + ad.slice(1));
+            if (yazi) yazi.textContent = input.value + '%';
+            ayarlariKaydet();
+        });
+    });
+
+    document.getElementById('sesSifirlaBtn').onclick = () => {
+        Object.keys(SES_VARSAYILAN).forEach(ad => sesAyarlar[ad] = SES_VARSAYILAN[ad]);
+        sesSeviyesi = 0.8;
+        kaydirici.value = 80;
+        sesYazi.textContent = '80%';
+        sesUygula();
+        sesKontrolleriniGuncelle();
         ayarlariKaydet();
     };
 
@@ -9079,6 +9168,7 @@ const Gorevler = (() => {
     golgeButonlariniGuncelle();
     kaydirici.value = Math.round(sesSeviyesi * 100);
     sesYazi.textContent = kaydirici.value + '%';
+    sesKontrolleriniGuncelle();
     kaliteButonlariniGuncelle();
     grafikUygula();
     yeniOyun();
