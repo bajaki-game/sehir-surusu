@@ -6831,7 +6831,25 @@ const OzelArabalar = (() => {
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const ana = ctx.createGain();
             ana.gain.value = 0.68;
-            ana.connect(ctx.destination);
+
+            // Motor sesi sabit hoparlörden değil, aracın 3D dünya konumundan duyulur.
+            const mekansal = ctx.createPanner();
+            mekansal.panningModel = 'HRTF';
+            mekansal.distanceModel = 'inverse';
+            mekansal.refDistance = 5;
+            mekansal.maxDistance = 180;
+            mekansal.rolloffFactor = 0.72;
+            mekansal.coneInnerAngle = 360;
+            mekansal.coneOuterAngle = 360;
+
+            // İç kamera açıkken kaporta/kabin etkisi için sesi hafifçe boğ.
+            const kabinFiltresi = ctx.createBiquadFilter();
+            kabinFiltresi.type = 'lowpass';
+            kabinFiltresi.frequency.value = 6200;
+            kabinFiltresi.Q.value = 0.65;
+            ana.connect(kabinFiltresi);
+            kabinFiltresi.connect(mekansal);
+            mekansal.connect(ctx.destination);
 
             // Rölanti ve devirle yükselen dört silindirli motor harmonikleri.
             const motorBus = ctx.createGain();
@@ -6925,20 +6943,21 @@ const OzelArabalar = (() => {
             const lastikFiltre = ctx.createBiquadFilter();
             lastikFiltre.type = 'bandpass'; lastikFiltre.frequency.value = 1450; lastikFiltre.Q.value = 0.7;
             const lastikGain = ctx.createGain(); lastikGain.gain.value = 0;
-            lastikKaynak.connect(lastikFiltre); lastikFiltre.connect(lastikGain); lastikGain.connect(ctx.destination);
+            lastikKaynak.connect(lastikFiltre); lastikFiltre.connect(lastikGain); lastikGain.connect(mekansal);
 
             const nitroKaynak = ctx.createBufferSource();
             nitroKaynak.buffer = tampon; nitroKaynak.loop = true;
             const nitroFiltre = ctx.createBiquadFilter();
             nitroFiltre.type = 'bandpass'; nitroFiltre.frequency.value = 850; nitroFiltre.Q.value = 0.65;
             const nitroGain = ctx.createGain(); nitroGain.gain.value = 0;
-            nitroKaynak.connect(nitroFiltre); nitroFiltre.connect(nitroGain); nitroGain.connect(ctx.destination);
+            nitroKaynak.connect(nitroFiltre); nitroFiltre.connect(nitroGain); nitroGain.connect(mekansal);
 
             o1.start(); o2.start(); o3.start();
             gurultu.start(); lfo.start(); lastikKaynak.start(); nitroKaynak.start();
 
-            ses = { ctx, ana, motorBus, motorFilter, motorOscs, vitesGain, filtre, o1, o2, o3,
+            ses = { ctx, ana, mekansal, kabinFiltresi, motorBus, motorFilter, motorOscs, vitesGain, filtre, o1, o2, o3,
                 gSes, lfo, lfoGuc, tampon, lastikGain, nitroGain };
+            sesUzamsalKonumGuncelle();
             ctx.addEventListener('statechange', () => {
                 if (ctx.state === 'running' &&
                     (window.haritaAcik || (window.oyunDurduMu && window.oyunDurduMu()))) ctx.suspend();
@@ -6959,7 +6978,7 @@ const OzelArabalar = (() => {
             const kGain = ctx.createGain();
             kGain.gain.setValueAtTime(v, t);
             kGain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
-            kaynak.connect(kFiltre); kFiltre.connect(kGain); kGain.connect(ctx.destination);
+            kaynak.connect(kFiltre); kFiltre.connect(kGain); kGain.connect(ses.mekansal);
             kaynak.start(t, Math.random());
             kaynak.stop(t + 0.45);
 
@@ -6970,7 +6989,7 @@ const OzelArabalar = (() => {
             const oGain = ctx.createGain();
             oGain.gain.setValueAtTime(v, t);
             oGain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
-            o.connect(oGain); oGain.connect(ctx.destination);
+            o.connect(oGain); oGain.connect(ses.mekansal);
             o.start(t);
             o.stop(t + 0.4);
         }
@@ -7112,6 +7131,72 @@ const OzelArabalar = (() => {
             const hedefEgim = direksiyon * 0.05 * Math.min(1, Math.abs(speed) / 10);
             egim += (hedefEgim - egim) * 0.1;
             camera.rotateZ(egim);
+        }
+
+        // ---------------- 3D SES: DİNLEYİCİ KAMERA, KAYNAK ARACIN MOTORU ----------------
+        const sesMotorNoktasi = new THREE.Vector3(0, 0.82, 0.35);
+        const sesKaynakDunya = new THREE.Vector3();
+        const sesDinleyiciDunya = new THREE.Vector3();
+        const sesBakis = new THREE.Vector3();
+        const sesYukari = new THREE.Vector3();
+        const sesKameraQuaternion = new THREE.Quaternion();
+
+        function sesParametresiYaz(parametre, deger, simdi) {
+            if (!parametre) return;
+            if (typeof parametre.setTargetAtTime === 'function') parametre.setTargetAtTime(deger, simdi, 0.045);
+            else parametre.value = deger;
+        }
+
+        function sesUzamsalKonumGuncelle() {
+            if (!ses || !ses.mekansal) return;
+            const ctx = ses.ctx;
+            const simdi = ctx.currentTime;
+            const panner = ses.mekansal;
+            const dinleyici = ctx.listener;
+
+            // Ses kaynağı aracın kaput/motor bölgesinde, listener ise gerçek kamera konumunda.
+            carGroup.updateMatrixWorld(true);
+            camera.updateMatrixWorld(true);
+            sesKaynakDunya.copy(sesMotorNoktasi);
+            carGroup.localToWorld(sesKaynakDunya);
+            camera.getWorldPosition(sesDinleyiciDunya);
+            camera.getWorldQuaternion(sesKameraQuaternion);
+            sesBakis.set(0, 0, -1).applyQuaternion(sesKameraQuaternion).normalize();
+            sesYukari.set(0, 1, 0).applyQuaternion(sesKameraQuaternion).normalize();
+
+            if (panner.positionX && panner.positionY && panner.positionZ) {
+                sesParametresiYaz(panner.positionX, sesKaynakDunya.x, simdi);
+                sesParametresiYaz(panner.positionY, sesKaynakDunya.y, simdi);
+                sesParametresiYaz(panner.positionZ, sesKaynakDunya.z, simdi);
+            } else if (panner.setPosition) {
+                panner.setPosition(sesKaynakDunya.x, sesKaynakDunya.y, sesKaynakDunya.z);
+            }
+
+            if (dinleyici.positionX && dinleyici.positionY && dinleyici.positionZ) {
+                sesParametresiYaz(dinleyici.positionX, sesDinleyiciDunya.x, simdi);
+                sesParametresiYaz(dinleyici.positionY, sesDinleyiciDunya.y, simdi);
+                sesParametresiYaz(dinleyici.positionZ, sesDinleyiciDunya.z, simdi);
+            } else if (dinleyici.setPosition) {
+                dinleyici.setPosition(sesDinleyiciDunya.x, sesDinleyiciDunya.y, sesDinleyiciDunya.z);
+            }
+
+            if (dinleyici.forwardX && dinleyici.forwardY && dinleyici.forwardZ &&
+                dinleyici.upX && dinleyici.upY && dinleyici.upZ) {
+                sesParametresiYaz(dinleyici.forwardX, sesBakis.x, simdi);
+                sesParametresiYaz(dinleyici.forwardY, sesBakis.y, simdi);
+                sesParametresiYaz(dinleyici.forwardZ, sesBakis.z, simdi);
+                sesParametresiYaz(dinleyici.upX, sesYukari.x, simdi);
+                sesParametresiYaz(dinleyici.upY, sesYukari.y, simdi);
+                sesParametresiYaz(dinleyici.upZ, sesYukari.z, simdi);
+            } else if (dinleyici.setOrientation) {
+                dinleyici.setOrientation(
+                    sesBakis.x, sesBakis.y, sesBakis.z,
+                    sesYukari.x, sesYukari.y, sesYukari.z
+                );
+            }
+
+            // Kokpit kamerasında motor sesi kabin içinden geliyormuş gibi daha tok duyulur.
+            sesParametresiYaz(ses.kabinFiltresi.frequency, kameraModu === 2 ? 1850 : 6200, simdi);
         }
 
         // ===================== ÇARPMA KONTROLÜ =====================
@@ -7476,6 +7561,7 @@ const OzelArabalar = (() => {
             hudGuncelle();
 
             updateCamera(delta);
+            sesUzamsalKonumGuncelle();
             haritaCiz();
             document.getElementById('speedDisplay').textContent = Math.round(h * 3.6);
         }
