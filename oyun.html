@@ -3866,7 +3866,7 @@ const OzelArabalar = (() => {
         }
 
         // ===================== ŞEHİR HARİTASI (bir kez çizilir) =====================
-        const HARITA_YARI = SEHIR + 60;
+        const HARITA_YARI = Math.max(SEHIR + 60, 1040);
         const sehirHaritasi = document.createElement('canvas');
         {
             sehirHaritasi.width = sehirHaritasi.height = HARITA_YARI * 2;
@@ -6869,6 +6869,31 @@ const OzelArabalar = (() => {
 
             return { yukseklik: araziYuksekligi, rota };
         })();
+
+        // Büyük haritada dağ rotasını göster; oyuncu dağ bölgesine gidince yol kaybolmasın.
+        {
+            const hg = sehirHaritasi.getContext('2d');
+            const eskiAlpha = hg.globalAlpha;
+            hg.save();
+            hg.lineCap = 'round';
+            hg.lineJoin = 'round';
+            hg.beginPath();
+            for (let i = 0; i <= 240; i++) {
+                const p = dagBolgesi.rota.getPointAt(i / 240);
+                const x = HARITA_YARI - p.x, y = HARITA_YARI - p.z;
+                if (i === 0) hg.moveTo(x, y); else hg.lineTo(x, y);
+            }
+            hg.strokeStyle = '#242a2e';
+            hg.lineWidth = 14;
+            hg.stroke();
+            hg.strokeStyle = '#e8e4d5';
+            hg.lineWidth = 1.8;
+            hg.setLineDash([8, 8]);
+            hg.stroke();
+            hg.setLineDash([]);
+            hg.globalAlpha = eskiAlpha;
+            hg.restore();
+        }
 
         function zeminYuksekligi(x, z) {
             if (x >= 730 && x <= 995 && z >= -720 && z <= 980) return dagBolgesi.yukseklik(x, z);
