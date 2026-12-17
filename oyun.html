@@ -6719,7 +6719,7 @@ const OzelArabalar = (() => {
                 }
                 const uzaklik = Math.sqrt(enYakin);
                 const karisim = 1 - yumusat((uzaklik - 6) / 9);
-                return THREE.MathUtils.lerp(dogalYukseklik(x, z), Math.max(0, yolY - 0.32), karisim);
+                return THREE.MathUtils.lerp(dogalYukseklik(x, z), Math.max(0, yolY + 0.13), karisim);
             }
 
             // Dalgalı arazi: düşük poligonlu değil, yumuşak gölgelenen yoğun bir yükseklik ağı.
