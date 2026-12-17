@@ -6683,7 +6683,195 @@ const OzelArabalar = (() => {
         const TEKER_YARIM_GEN = 0.13;
 
         // Yol dışındaki zemin (kaldırım, avlu) biraz yüksektedir
+        // ===================== DAĞ BÖLGESİ VE KIVRIMLI DAĞ YOLU =====================
+        // Şehrin doğu çıkışından başlayan, yükselip vadilerden geçen ve tekrar şehre
+        // bağlanan sürülebilir bir dağ rotası. Şehir içi yol/çarpışma sistemi korunur.
+        const dagBolgesi = (() => {
+            const kontrol = [
+                [700, 0, -600], [770, 2, -535], [900, 7, -455],
+                [965, 13, -315], [925, 17, -205], [820, 21, -105],
+                [765, 25, 35], [835, 29, 175], [955, 25, 315],
+                [965, 20, 465], [875, 14, 600], [765, 7, 755],
+                [700, 0, 900]
+            ].map(p => new THREE.Vector3(p[0], p[1], p[2]));
+            const rota = new THREE.CatmullRomCurve3(kontrol, false, 'centripetal');
+            const ornekler = Array.from({ length: 321 }, (_, i) => rota.getPointAt(i / 320));
+
+            const yumusat = t => {
+                t = THREE.MathUtils.clamp(t, 0, 1);
+                return t * t * (3 - 2 * t);
+            };
+            function dogalYukseklik(x, z) {
+                const u = (x - 730) / 265, v = (z + 720) / 1700;
+                const kenar = Math.min(yumusat(u * 3), yumusat((1 - u) * 3),
+                    yumusat(v * 3), yumusat((1 - v) * 3));
+                const dalga = 8 + 8 * Math.sin(z * 0.0048 + x * 0.010)
+                    + 6 * Math.sin(z * 0.010 - x * 0.021)
+                    + 5 * Math.cos(x * 0.031 + z * 0.006);
+                return Math.max(0, dalga) * kenar;
+            }
+            function araziYuksekligi(x, z) {
+                if (x < 730 || x > 995 || z < -720 || z > 980) return 0;
+                let enYakin = Infinity, yolY = 0;
+                for (const p of ornekler) {
+                    const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+                    if (d < enYakin) { enYakin = d; yolY = p.y; }
+                }
+                const uzaklik = Math.sqrt(enYakin);
+                const karisim = 1 - yumusat((uzaklik - 6) / 9);
+                return THREE.MathUtils.lerp(dogalYukseklik(x, z), Math.max(0, yolY - 0.32), karisim);
+            }
+
+            // Dalgalı arazi: düşük poligonlu değil, yumuşak gölgelenen yoğun bir yükseklik ağı.
+            const nx = 53, nz = 340, gen = 265, boy = 1700;
+            const poz = new Float32Array((nx + 1) * (nz + 1) * 3);
+            const indis = [];
+            let k = 0;
+            for (let iz = 0; iz <= nz; iz++) {
+                const z = -720 + iz * 5;
+                for (let ix = 0; ix <= nx; ix++) {
+                    const x = 730 + ix * 5;
+                    poz[k++] = x; poz[k++] = araziYuksekligi(x, z); poz[k++] = z;
+                    if (ix < nx && iz < nz) {
+                        const a = iz * (nx + 1) + ix, b = a + 1, c = a + nx + 1, d = c + 1;
+                        indis.push(a, c, b, b, c, d);
+                    }
+                }
+            }
+            const araziGeo = new THREE.BufferGeometry();
+            araziGeo.setAttribute('position', new THREE.BufferAttribute(poz, 3));
+            araziGeo.setIndex(indis);
+            araziGeo.computeVertexNormals();
+            const arazi = new THREE.Mesh(araziGeo, new THREE.MeshStandardMaterial({
+                color: 0x66834a, roughness: 1, metalness: 0
+            }));
+            arazi.receiveShadow = true;
+            arazi.frustumCulled = false;
+            scene.add(arazi);
+
+            // Yol yüzeyi: eğime ve virajlara uyan kesintisiz asfalt şeridi.
+            const adet = 640, yari = 5.8;
+            const yolPoz = new Float32Array((adet + 1) * 2 * 3);
+            const yolUV = new Float32Array((adet + 1) * 2 * 2);
+            const yolIndis = [];
+            for (let i = 0; i <= adet; i++) {
+                const t = i / adet, p = rota.getPointAt(t), yon = rota.getTangentAt(t);
+                const uzunluk = Math.hypot(yon.x, yon.z) || 1;
+                const nx2 = yon.z / uzunluk, nz2 = -yon.x / uzunluk;
+                for (let side = 0; side < 2; side++) {
+                    const sign = side === 0 ? -1 : 1, n = i * 2 + side;
+                    yolPoz[n * 3] = p.x + nx2 * yari * sign;
+                    yolPoz[n * 3 + 1] = p.y + 0.24;
+                    yolPoz[n * 3 + 2] = p.z + nz2 * yari * sign;
+                    yolUV[n * 2] = side;
+                    yolUV[n * 2 + 1] = t * 95;
+                }
+                if (i < adet) {
+                    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+                    yolIndis.push(a, c, b, b, c, d);
+                }
+            }
+            const dagYolGeo = new THREE.BufferGeometry();
+            dagYolGeo.setAttribute('position', new THREE.BufferAttribute(yolPoz, 3));
+            dagYolGeo.setAttribute('uv', new THREE.BufferAttribute(yolUV, 2));
+            dagYolGeo.setIndex(yolIndis);
+            dagYolGeo.computeVertexNormals();
+            const dagYol = new THREE.Mesh(dagYolGeo, yolMat);
+            dagYol.material.side = THREE.DoubleSide;
+            dagYol.receiveShadow = true;
+            dagYol.userData.yatayYuzey = true;
+            scene.add(dagYol);
+
+            // Kesikli orta çizgi ve yol kenar çizgileri.
+            const cizgiPoz = [];
+            function cizgiParcasi(t1, t2, offset, yukseklik) {
+                for (const t of [t1, t2]) {
+                    const p = rota.getPointAt(t), yon = rota.getTangentAt(t);
+                    const len = Math.hypot(yon.x, yon.z) || 1;
+                    cizgiPoz.push(p.x + yon.z / len * offset, p.y + yukseklik, p.z - yon.x / len * offset);
+                }
+            }
+            for (let t = 0; t < 0.998; t += 0.0125) {
+                cizgiParcasi(t, Math.min(1, t + 0.0055), 0, 0.31);
+                cizgiParcasi(t, Math.min(1, t + 0.012), -5.35, 0.29);
+                cizgiParcasi(t, Math.min(1, t + 0.012), 5.35, 0.29);
+            }
+            const cizgiGeo = new THREE.BufferGeometry();
+            cizgiGeo.setAttribute('position', new THREE.Float32BufferAttribute(cizgiPoz, 3));
+            const cizgiler = new THREE.LineSegments(cizgiGeo, new THREE.LineBasicMaterial({ color: 0xf4f1df }));
+            cizgiler.frustumCulled = false;
+            scene.add(cizgiler);
+
+            // Dış kenarlarda metal bariyerler ve düzenli destek ayakları.
+            for (const taraf of [-1, 1]) {
+                const rayNoktalar = [];
+                for (let i = 0; i <= 320; i++) {
+                    const p = rota.getPointAt(i / 320), yon = rota.getTangentAt(i / 320);
+                    const len = Math.hypot(yon.x, yon.z) || 1;
+                    rayNoktalar.push(new THREE.Vector3(
+                        p.x + yon.z / len * (taraf * 6.45),
+                        p.y + 1.05,
+                        p.z - yon.x / len * (taraf * 6.45)
+                    ));
+                }
+                const ray = new THREE.CatmullRomCurve3(rayNoktalar);
+                const korkuluk = new THREE.Mesh(
+                    new THREE.TubeGeometry(ray, 320, 0.095, 7, false),
+                    new THREE.MeshStandardMaterial({ color: 0xb9c1c8, metalness: 0.72, roughness: 0.38 })
+                );
+                scene.add(korkuluk);
+                const ayakGeo = new THREE.CylinderGeometry(0.075, 0.09, 0.95, 6);
+                const ayaklar = [];
+                for (let i = 0; i <= 320; i += 7) {
+                    const p = rayNoktalar[i];
+                    const ayak = new THREE.Mesh(ayakGeo, new THREE.MeshStandardMaterial({ color: 0x68737c, metalness: 0.55, roughness: 0.55 }));
+                    ayak.position.set(p.x, p.y - 0.48, p.z);
+                    ayaklar.push(ayak);
+                }
+                const grup = new THREE.Group();
+                ayaklar.forEach(a => grup.add(a));
+                scene.add(grup);
+            }
+
+            // Yolun dışına dağıtılmış çam ağaçları; InstancedMesh ile performans korunur.
+            const govdeGeo = new THREE.CylinderGeometry(0.13, 0.2, 2.2, 7);
+            const tacGeo = new THREE.ConeGeometry(2.15, 6.8, 8);
+            const govdeMat = new THREE.MeshStandardMaterial({ color: 0x65452e, roughness: 1 });
+            const tacMat = new THREE.MeshStandardMaterial({ color: 0x244d35, roughness: 1 });
+            const govdeler = new THREE.InstancedMesh(govdeGeo, govdeMat, 175);
+            const taclar = new THREE.InstancedMesh(tacGeo, tacMat, 175);
+            const dummy = new THREE.Object3D();
+            let agacSay = 0, tohum = 92741;
+            const rastgeleDag = () => {
+                tohum = (tohum * 1664525 + 1013904223) >>> 0;
+                return tohum / 4294967296;
+            };
+            for (let deneme = 0; deneme < 1200 && agacSay < 175; deneme++) {
+                const x = 738 + rastgeleDag() * 250, z = -700 + rastgeleDag() * 1660;
+                const y = araziYuksekligi(x, z);
+                let yakin = Infinity;
+                for (let j = 0; j < ornekler.length; j += 3) {
+                    const p = ornekler[j];
+                    yakin = Math.min(yakin, Math.hypot(p.x - x, p.z - z));
+                }
+                if (y < 2.5 || yakin < 19) continue;
+                const olcek = 0.72 + rastgeleDag() * 0.72;
+                dummy.position.set(x, y + 1.1 * olcek, z);
+                dummy.rotation.set(0, rastgeleDag() * Math.PI * 2, 0);
+                dummy.scale.setScalar(olcek);
+                dummy.updateMatrix(); govdeler.setMatrixAt(agacSay, dummy.matrix);
+                dummy.position.y = y + 4.1 * olcek;
+                dummy.updateMatrix(); taclar.setMatrixAt(agacSay, dummy.matrix);
+                agacSay++;
+            }
+            govdeler.count = taclar.count = agacSay;
+            scene.add(govdeler, taclar);
+
+            return { yukseklik: araziYuksekligi, rota };
+        })();
+
         function zeminYuksekligi(x, z) {
+            if (x >= 730 && x <= 995 && z >= -720 && z <= 980) return dagBolgesi.yukseklik(x, z);
             const s = HAT * ARALIK + YOL / 2;
             const yoldan = v => Math.abs(v - Math.round(v / ARALIK) * ARALIK);
             return Math.abs(x) < s && Math.abs(z) < s && yoldan(x) > YOL / 2 && yoldan(z) > YOL / 2 ? 0.13 : 0;
