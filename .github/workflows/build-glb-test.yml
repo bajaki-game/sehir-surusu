@@ -60,17 +60,13 @@ jobs:
           package = build / package_root
           app = package / "app"
           three_text = (app / "three.min.js").read_text(encoding="utf-8", errors="replace")
-          patterns = [
-              r"(?:THREE\.)?REVISION\s*[:=]\s*['\"]?(\d+)",
-              r"['\"]REVISION['\"]\s*:\s*['\"]?(\d+)",
-          ]
-          match = next((m for p in patterns if (m := re.search(p, three_text))), None)
-          if not match:
+          match = re.search(r"const\s+([A-Za-z_$][\w$]*)\s*=\s*['\"](\d+)['\"]", three_text)
+          if not match or not re.search(r"\.REVISION\s*=\s*" + re.escape(match.group(1)) + r"\b", three_text):
               hits = [three_text[max(0, i - 80):i + 120] for i in [m.start() for m in re.finditer("REVISION", three_text)][:5]]
               print("REVISION metin parçaları:", repr(hits))
               print("three.min.js ilk 500 karakter:", repr(three_text[:500]))
               raise SystemExit("HATA: THREE.REVISION bulunamadı; sürüm uyumu doğrulanamadı.")
-          revision = int(match.group(1))
+          revision = int(match.group(2))
           if revision >= 148:
               raise SystemExit(
                   f"HATA: Paket Three.js r{revision} kullanıyor. Bu test dalındaki klasik GLTFLoader "
