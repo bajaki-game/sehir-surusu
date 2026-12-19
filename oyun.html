@@ -109,37 +109,83 @@
     <script>
     (() => {
         'use strict';
+        const GLB_TABAN = window.GLB_TABAN_YOLU || 'https://raw.githubusercontent.com/bajaki-game/sehir-surusu/glb-arac-donusturme/models/glb/';
         window.GLB_ARAC_HAZIRLIK = true;
         window.GLB_ARAC_DOSYALARI = {
-            oyuncu: { varsayilan: 'https://raw.githubusercontent.com/bajaki-game/sehir-surusu/glb-arac-donusturme/models/glb/dodge_challenger_-_muscle_car_-_low-poly%20(1).glb' },
+            // Araç kimliği -> model dosyası. Yeni model gelince yalnızca bu satırları değiştirmek yeter.
+            // Modelin ayarları (yön, boya materyali, tekerlek yöntemi) aşağıdaki GLB_PROFILLERI içindedir.
+            oyuncu: {
+                varsayilan: GLB_TABAN + 'dodge.glb',
+                baslangic: GLB_TABAN + 'camaro.glb',
+                kivilcim: GLB_TABAN + 'camaro.glb',
+                boga: GLB_TABAN + 'dodge.glb',
+                daghan: GLB_TABAN + 'escalade.glb',
+                poyraz: GLB_TABAN + 'camaro.glb',
+                kasirga: GLB_TABAN + 'dodge.glb'
+            },
             trafik: Object.create(null),
             polis: '',
             otobus: '',
             parkli: ''
         };
 
+        // Model başına ayarlar. Dosya adı `dosya` ifadesine uyan modele uygulanır.
+        //  yon      : modeli oyunun "ön = +Z" düzenine çeviren Y dönüşü (radyan)
+        //  uzunluk  : oyundaki hedef araç uzunluğu
+        //  boya     : renk seçiminin boyayacağı materyal adları
+        //  tekerler : oyunun kendi tekerleklerinin modelin hangi parçalarının yerine geçeceği
+        //     kume  -> tek mesh içinde birleşik lastikler, köşe noktaları 4 kümeye ayrılır
+        //     ayrik -> her lastik ayrı mesh; jant/fren parçaları konumla bulunur
+        //     kemik -> tekerlekler gövde mesh'inin içinde, "Wheel.." kemiklerine ağırlıklı yüzeyler
+        const GLB_PROFILLERI = [
+            { ad: 'dodge', dosya: /dodge/i, yon: Math.PI, uzunluk: 4.7, boya: ['Body_Shd'],
+              malzemeSifirla: true, yesilNotr: 'Body_Shd',
+              tekerler: { tur: 'kume', mesh: 'Tyres_Geo' } },
+            { ad: 'camaro', dosya: /camaro/i, yon: 0, uzunluk: 4.7, boya: ['sennapaintmain', 'senna_raceparts'],
+              tekerler: { tur: 'ayrik', lastik: /^tire$/i } },
+            { ad: 'escalade', dosya: /escalade/i, yon: -Math.PI / 2, uzunluk: 5.0, boya: ['Skin'], skinli: true,
+              tekerler: { tur: 'kemik', lastik: 'Tire', kemik: /^Wheel(FL|FR|RL|RR)/ } }
+        ];
+        const VARSAYILAN_PROFIL = { ad: 'genel', dosya: null, yon: 0, uzunluk: 4.7, boya: [], tekerler: null };
+        function profilBul(url) {
+            let ad = String(url || '');
+            try { ad = decodeURIComponent(ad); } catch (e) { /* olduğu gibi kullan */ }
+            return GLB_PROFILLERI.find(p => p.dosya.test(ad)) || VARSAYILAN_PROFIL;
+        }
+        const malzemeAdlari = n => (Array.isArray(n.material) ? n.material : [n.material]).filter(Boolean).map(m => m.name || '');
+
         const onbellek = new Map();
         let yukleyiciSozu = null;
 
+        function scriptYukle(src) {
+            return new Promise((resolve, reject) => {
+                const script = document.createElement('script');
+                script.src = src;
+                script.crossOrigin = 'anonymous';
+                script.onload = () => resolve();
+                script.onerror = () => reject(new Error('Dosya yüklenemedi: ' + src));
+                document.head.appendChild(script);
+            });
+        }
+
         function yukleyiciHazir() {
-            if (window.THREE && THREE.GLTFLoader) return Promise.resolve(new THREE.GLTFLoader());
             if (!yukleyiciSozu) {
-                yukleyiciSozu = new Promise((resolve, reject) => {
+                yukleyiciSozu = Promise.resolve().then(() => {
                     const rev = Number.parseInt(THREE.REVISION, 10);
+                    const cdn = window.GLB_CDN_TABAN || ('https://cdn.jsdelivr.net/npm/three@0.' + rev + '.0/examples/js/');
+                    if (THREE.GLTFLoader) return;
                     if (!Number.isFinite(rev) || rev >= 148) {
-                        reject(new Error('Bu Three.js sürümü için eşleşen klasik GLTFLoader bulunamadı (r' + THREE.REVISION + ').'));
-                        return;
+                        throw new Error('Bu Three.js sürümü için eşleşen klasik GLTFLoader bulunamadı (r' + THREE.REVISION + ').');
                     }
-                    const script = document.createElement('script');
-                    script.src = 'https://cdn.jsdelivr.net/npm/three@0.' + rev + '.0/examples/js/loaders/GLTFLoader.js';
-                    script.crossOrigin = 'anonymous';
-                    script.onload = () => {
-                        if (THREE.GLTFLoader) resolve(new THREE.GLTFLoader());
-                        else reject(new Error('GLTFLoader dosyası yüklendi fakat THREE.GLTFLoader oluşmadı.'));
-                    };
-                    script.onerror = () => reject(new Error('GLTFLoader CDN üzerinden yüklenemedi.'));
-                    document.head.appendChild(script);
-                });
+                    return scriptYukle(cdn + 'loaders/GLTFLoader.js');
+                }).then(() => {
+                    if (!THREE.GLTFLoader) throw new Error('GLTFLoader dosyası yüklendi fakat THREE.GLTFLoader oluşmadı.');
+                    if (THREE.SkeletonUtils) return;
+                    const rev = Number.parseInt(THREE.REVISION, 10);
+                    const cdn = window.GLB_CDN_TABAN || ('https://cdn.jsdelivr.net/npm/three@0.' + rev + '.0/examples/js/');
+                    // İskeletli (kemikli) modellerin kopyalanması için gerekli; yoksa yalnızca bu modeller etkilenir.
+                    return scriptYukle(cdn + 'utils/SkeletonUtils.js').catch(h => console.warn('[GLB araç] SkeletonUtils yüklenemedi:', h));
+                }).then(() => new THREE.GLTFLoader());
             }
             return yukleyiciSozu;
         }
@@ -148,15 +194,183 @@
             if (!onbellek.has(url)) {
                 onbellek.set(url, yukleyiciHazir().then(loader => new Promise((resolve, reject) => {
                     loader.load(url, gltf => resolve(gltf.scene), undefined, reject);
-                })));
+                })).then(sahne => {
+                    // Modele özel hazırlık yalnızca bir kez yapılır; araç kopyaları bu sahneden üretilir.
+                    try { onIsle(profilBul(url), sahne); } catch (h) { console.warn('[GLB araç] Model hazırlanamadı:', url, h); }
+                    return sahne;
+                }));
             }
             return onbellek.get(url);
         }
 
-        // Tyres_Geo tek mesh olsa bile köşe noktalarını dört uzaysal kümeye ayır.
+        // ---- Bir kerelik model hazırlığı ----------------------------------------------------
+        function onIsle(profil, sahne) {
+            sahne.updateMatrixWorld(true);
+            if (profil.yesilNotr) boyaDokusunuNotrle(sahne, profil.yesilNotr);
+            const t = profil.tekerler;
+            if (!t) return;
+            if (t.tur === 'ayrik') ayrikTekerleriIsaretle(sahne, t);
+            else if (t.tur === 'kemik') kemikTekerleriniAyir(sahne, t);
+        }
+
+        // Kaynak modelin gövde dokusu fosforlu yeşil. Yeşil boya piksellerini gri-gümüşe çevir;
+        // cam, far ve diğer detayların renklerini koru. Renk seçimi bu nötr doku üzerine uygulanır.
+        function boyaDokusunuNotrle(sahne, materyalAdi) {
+            const yapilan = new Set();
+            sahne.traverse(n => {
+                if (!n.isMesh) return;
+                (Array.isArray(n.material) ? n.material : [n.material]).forEach(mat => {
+                    if (!mat || mat.name !== materyalAdi || !mat.map || !mat.map.image || yapilan.has(mat)) return;
+                    yapilan.add(mat);
+                    try {
+                        const kaynak = mat.map;
+                        const resim = kaynak.image;
+                        const w = resim.width || resim.videoWidth;
+                        const h = resim.height || resim.videoHeight;
+                        if (!(w > 0 && h > 0)) return;
+                        const kanvas = document.createElement('canvas');
+                        kanvas.width = w;
+                        kanvas.height = h;
+                        const ctx = kanvas.getContext('2d', { willReadFrequently: true });
+                        if (!ctx) return;
+                        ctx.drawImage(resim, 0, 0, w, h);
+                        const piksel = ctx.getImageData(0, 0, w, h);
+                        const d = piksel.data;
+                        for (let q = 0; q < d.length; q += 4) {
+                            const r = d[q], g = d[q + 1], b = d[q + 2];
+                            if (g > 70 && g > r * 1.18 && g > b * 1.15) {
+                                d[q] = d[q + 1] = d[q + 2] = Math.round(r * 0.2126 + g * 0.7152 + b * 0.0722);
+                            }
+                        }
+                        ctx.putImageData(piksel, 0, 0);
+                        const yeniDoku = new THREE.CanvasTexture(kanvas);
+                        yeniDoku.flipY = kaynak.flipY;
+                        yeniDoku.wrapS = kaynak.wrapS;
+                        yeniDoku.wrapT = kaynak.wrapT;
+                        yeniDoku.magFilter = kaynak.magFilter;
+                        yeniDoku.minFilter = kaynak.minFilter;
+                        yeniDoku.anisotropy = kaynak.anisotropy;
+                        if (kaynak.encoding !== undefined) yeniDoku.encoding = kaynak.encoding;
+                        mat.map = yeniDoku;
+                        mat.needsUpdate = true;
+                    } catch (dokuHatasi) {
+                        console.warn('[GLB araç] Gövde dokusu nötrleştirilemedi:', dokuHatasi);
+                    }
+                });
+            });
+        }
+
+        // Her lastik ayrı mesh ise: lastiği ve içindeki jant / fren diski / kaliper parçalarını
+        // işaretle (oyuncu aracında gizlenir, yerine oyunun kendi tekerleği gelir).
+        function ayrikTekerleriIsaretle(sahne, t) {
+            const lastikler = [];
+            sahne.traverse(n => {
+                if (n.isMesh && malzemeAdlari(n).some(a => t.lastik.test(a))) {
+                    lastikler.push({ mesh: n, kutu: new THREE.Box3().setFromObject(n) });
+                }
+            });
+            if (lastikler.length !== 4) return;
+            sahne.userData.tekerKutulari = lastikler.map(l => [l.kutu.min.x, l.kutu.min.y, l.kutu.min.z, l.kutu.max.x, l.kutu.max.y, l.kutu.max.z]);
+            const merkez = new THREE.Vector3(), boy = new THREE.Vector3(), lboy = new THREE.Vector3();
+            sahne.traverse(n => {
+                if (!n.isMesh) return;
+                const kutu = new THREE.Box3().setFromObject(n);
+                kutu.getCenter(merkez);
+                kutu.getSize(boy);
+                for (const l of lastikler) {
+                    if (l.mesh === n) { n.userData.tekerParcasi = true; break; }
+                    l.kutu.getSize(lboy);
+                    const genis = l.kutu.clone().expandByScalar(Math.max(lboy.y, lboy.z) * 0.12);
+                    if (genis.containsPoint(merkez) && boy.x <= lboy.x * 2.5 && boy.y <= lboy.y * 1.3 && boy.z <= lboy.z * 1.3) {
+                        n.userData.tekerParcasi = true;
+                        break;
+                    }
+                }
+            });
+        }
+
+        // Tekerlekler gövde mesh'lerinin içindeyse: "Wheel.." kemiklerine ağırlıklı yüzeyleri bul.
+        // Lastik yüzeylerinden her tekerleğin yerini/boyunu çıkar, sonra bu yüzeyleri modelden sil.
+        function kemikTekerleriniAyir(sahne, t) {
+            const kutular = {};
+            const isler = [];
+            sahne.traverse(n => {
+                if (!n.isSkinnedMesh || !n.skeleton || !n.geometry.attributes.skinIndex || !n.geometry.attributes.skinWeight) return;
+                const kemikAnahtari = n.skeleton.bones.map(b => { const e = t.kemik.exec(b.name || ''); return e ? e[1] : null; });
+                if (!kemikAnahtari.some(Boolean)) return;
+                const geo = n.geometry;
+                const si = geo.attributes.skinIndex.array, sw = geo.attributes.skinWeight.array, pos = geo.attributes.position;
+                const baskin = new Array(pos.count).fill(null);
+                for (let v = 0; v < pos.count; v++) {
+                    const agirlik = {};
+                    for (let k = 0; k < 4; k++) {
+                        const anahtar = kemikAnahtari[si[v * 4 + k]];
+                        if (anahtar) agirlik[anahtar] = (agirlik[anahtar] || 0) + sw[v * 4 + k];
+                    }
+                    let en = null, enDeger = 0.5;
+                    for (const a in agirlik) if (agirlik[a] > enDeger) { en = a; enDeger = agirlik[a]; }
+                    baskin[v] = en;
+                }
+                if (malzemeAdlari(n).includes(t.lastik)) {
+                    const p = new THREE.Vector3();
+                    for (let v = 0; v < pos.count; v++) {
+                        if (!baskin[v]) continue;
+                        p.fromBufferAttribute(pos, v).applyMatrix4(n.matrixWorld);
+                        const kutu = kutular[baskin[v]] || (kutular[baskin[v]] = new THREE.Box3());
+                        kutu.expandByPoint(p);
+                    }
+                }
+                isler.push({ geo, baskin });
+            });
+            const anahtarlar = Object.keys(kutular);
+            if (anahtarlar.length !== 4) return;
+            sahne.userData.tekerKutulari = anahtarlar.map(a => {
+                const k = kutular[a];
+                return [k.min.x, k.min.y, k.min.z, k.max.x, k.max.y, k.max.z];
+            });
+            // Tekerlek yüzeylerini sil: üç köşesi de tekerleğe ait olan her üçgen.
+            for (const { geo, baskin } of isler) {
+                if (!geo.index) continue;
+                const eski = geo.index.array;
+                const yeni = new eski.constructor(eski.length);
+                let n = 0;
+                for (let i = 0; i < eski.length; i += 3) {
+                    if (baskin[eski[i]] && baskin[eski[i + 1]] && baskin[eski[i + 2]]) continue;
+                    yeni[n++] = eski[i]; yeni[n++] = eski[i + 1]; yeni[n++] = eski[i + 2];
+                }
+                geo.setIndex(new THREE.BufferAttribute(yeni.slice(0, n), 1));
+            }
+        }
+
+        // Dört lastik kutusundan (araç koordinatlarında) tekerlek tanımlarını üret.
         // Sıralama: ön-sol, ön-sağ, arka-sol, arka-sağ (+Z aracın önüdür).
-        function glbTekerleriniCikar(model, hedef) {
-            const kok = model.getObjectByName('Tyres_Geo');
+        function tekerleriDiz(kutular) {
+            if (!kutular || kutular.length !== 4) return null;
+            const toplam = new THREE.Box3();
+            kutular.forEach(k => toplam.union(k));
+            const ortaX = (toplam.min.x + toplam.max.x) * 0.5, ortaZ = (toplam.min.z + toplam.max.z) * 0.5;
+            const boy = new THREE.Vector3();
+            const sonuc = kutular.map(k => {
+                k.getSize(boy);
+                const radius = Math.max(boy.y, boy.z) * 0.5;
+                return {
+                    x: (k.min.x + k.max.x) * 0.5,
+                    y: k.min.y + radius,
+                    z: (k.min.z + k.max.z) * 0.5,
+                    radius,
+                    width: boy.x,
+                    bottom: k.min.y
+                };
+            });
+            if (sonuc.some(w => !Number.isFinite(w.radius) || w.radius < 0.08 || w.width < 0.08)) return null;
+            const bul = (on, sol) => sonuc.find(w => (w.z > ortaZ) === on && (w.x < ortaX) === sol);
+            const sirali = [bul(true, true), bul(true, false), bul(false, true), bul(false, false)];
+            return sirali.every(Boolean) ? sirali : null;
+        }
+
+        // Tyres_Geo tek mesh olsa bile köşe noktalarını dört uzaysal kümeye ayır (k-means).
+        function glbBirlesikTekerKutulari(model, hedef, meshAdi) {
+            const kok = model.getObjectByName(meshAdi);
             if (!kok) return null;
             let mesh = null;
             kok.traverse(n => { if (!mesh && n.isMesh && n.geometry && n.geometry.attributes.position) mesh = n; });
@@ -164,7 +378,7 @@
 
             model.updateMatrixWorld(true);
             hedef.updateMatrixWorld(true);
-            const tersHedef = new THREE.Matrix4().getInverse(hedef.matrixWorld);
+            const tersHedef = new THREE.Matrix4().copy(hedef.matrixWorld).invert();
             const attr = mesh.geometry.attributes.position;
             const noktalar = [];
             const min = [Infinity, Infinity, Infinity];
@@ -219,24 +433,23 @@
                     kutu.max[a] = Math.max(kutu.max[a], p[a]);
                 }
             }
-            const ortaX = (min[0] + max[0]) * 0.5, ortaZ = (min[2] + max[2]) * 0.5;
-            const sonuc = kutular.map(k => {
-                if (k.count < 20) return null;
-                const sx = k.max[0] - k.min[0], sy = k.max[1] - k.min[1], sz = k.max[2] - k.min[2];
-                const radius = Math.max(sy, sz) * 0.5;
-                return {
-                    x: (k.min[0] + k.max[0]) * 0.5,
-                    y: k.min[1] + radius,
-                    z: (k.min[2] + k.max[2]) * 0.5,
-                    radius,
-                    width: sx,
-                    bottom: k.min[1]
-                };
-            });
-            if (sonuc.some(w => !w || !Number.isFinite(w.radius) || w.radius < 0.08 || w.width < 0.08)) return null;
-            const bul = (on, sol) => sonuc.find(w => (w.z > ortaZ) === on && (w.x < ortaX) === sol);
-            const sirali = [bul(true, true), bul(true, false), bul(false, true), bul(false, false)];
-            return sirali.every(Boolean) ? sirali : null;
+            if (kutular.some(k => k.count < 20)) return null;
+            return kutular.map(k => new THREE.Box3(new THREE.Vector3(...k.min), new THREE.Vector3(...k.max)));
+        }
+
+        function glbTekerleriniCikar(profil, kok, model, hedef) {
+            const t = profil.tekerler;
+            if (!t) return null;
+            let kutular = null;
+            if (t.tur === 'kume') {
+                kutular = glbBirlesikTekerKutulari(model, hedef, t.mesh);
+            } else if (kok.userData.tekerKutulari) {
+                // Kutular modelin kendi koordinatlarında kaydedildi; ölçek/yön/konum dönüşümünü uygula.
+                model.updateMatrix();
+                kutular = kok.userData.tekerKutulari.map(a =>
+                    new THREE.Box3(new THREE.Vector3(a[0], a[1], a[2]), new THREE.Vector3(a[3], a[4], a[5])).applyMatrix4(model.matrix));
+            }
+            return tekerleriDiz(kutular);
         }
 
         function ekle(hedef, url, kimlik) {
@@ -245,22 +458,22 @@
             const anahtar = kimlik || url;
             if (hedef.userData.glibModeller[anahtar]) return hedef.userData.glibModeller[anahtar];
             const istek = sahneYukle(url).then(kok => {
-                const model = kok.clone(true);
+                const profil = profilBul(url);
+                const oyuncuModeli = String(anahtar).startsWith('oyuncu:');
+                const model = (profil.skinli && THREE.SkeletonUtils) ? THREE.SkeletonUtils.clone(kok) : kok.clone(true);
                 model.name = model.name || ('GLB_' + anahtar);
-                // Oyunun araç koordinatlarında ön taraf +Z yönüdür. Sketchfab GLB'si
-                // bunun tersine baktığı için yalnızca oyuncu modelini 180 derece çevir.
-                if (String(anahtar).startsWith('oyuncu:')) model.rotation.y += Math.PI;
-                // GLB'nin ölçeği ve orijini farklı olsa da binek araç boyutuna getir.
+                // Oyunun araç koordinatlarında ön taraf +Z yönüdür; modeli buna göre çevir.
+                model.rotation.y = profil.yon;
+                // GLB'nin ölçeği ve orijini farklı olsa da hedef araç boyutuna getir.
                 model.updateMatrixWorld(true);
                 const kutu = new THREE.Box3().setFromObject(model);
                 const boyut = new THREE.Vector3();
                 const merkez = new THREE.Vector3();
                 kutu.getSize(boyut);
                 kutu.getCenter(merkez);
-                const hedefUzunluk = 4.7;
                 const mevcutUzunluk = Math.max(boyut.x, boyut.z);
                 if (Number.isFinite(mevcutUzunluk) && mevcutUzunluk > 0.001) {
-                    model.scale.multiplyScalar(hedefUzunluk / mevcutUzunluk);
+                    model.scale.multiplyScalar(profil.uzunluk / mevcutUzunluk);
                     model.updateMatrixWorld(true);
                     const olcekliKutu = new THREE.Box3().setFromObject(model);
                     olcekliKutu.getCenter(merkez);
@@ -287,78 +500,44 @@
                 model.userData.aracHitbox = glbHitbox;
                 hedef.userData.glbBounds = glbBounds;
                 hedef.userData.glbHitbox = glbHitbox;
+                hedef.userData.glbBoyaMat = profil.boya;
+                model.userData.glbBoyaMat = profil.boya;
 
-                const oyuncuModeli = String(anahtar).startsWith('oyuncu:');
                 model.traverse(n => {
-                    // GLB dosyasındaki dört lastik tek mesh grubunda birleştirilmiş.
-                    // Oyuncu aracında bunları gizleyip oyunun bağımsız tekerleklerini kullan.
-                    if (oyuncuModeli && n.name === 'Tyres_Geo') n.visible = false;
+                    // Oyuncu aracında modelin kendi tekerlekleri gizlenir, oyunun bağımsız tekerlekleri kullanılır.
+                    if (oyuncuModeli && profil.tekerler && profil.tekerler.mesh && n.name === profil.tekerler.mesh) n.visible = false;
                     if (!n.isMesh) return;
+                    if (oyuncuModeli && n.userData.tekerParcasi) n.visible = false;
                     n.castShadow = true;
                     n.receiveShadow = true;
+                    if (n.isSkinnedMesh) n.frustumCulled = false;
 
-                    const malzemeler = Array.isArray(n.material) ? n.material : [n.material];
-                    malzemeler.forEach(mat => {
-                        if (!mat) return;
-                        // Sketchfab dışa aktarımındaki BLEND ayarı gövdeyi yarı saydam gösteriyordu.
-                        mat.transparent = false;
-                        mat.opacity = 1;
-                        mat.depthWrite = true;
-                        if (mat.emissive) mat.emissive.setHex(0x000000);
-                        if (typeof mat.emissiveIntensity === 'number') mat.emissiveIntensity = 0;
-
-                        // Kaynak modelin gövde dokusu fosforlu yeşil. Yeşil boya piksellerini
-                        // gri-gümüşe çevir; cam, far ve diğer detayların renklerini koru.
-                        if (oyuncuModeli && mat.name === 'Body_Shd' && mat.map && mat.map.image) {
-                            try {
-                                const kaynak = mat.map;
-                                const resim = kaynak.image;
-                                const w = resim.width || resim.videoWidth;
-                                const h = resim.height || resim.videoHeight;
-                                if (w > 0 && h > 0) {
-                                    const kanvas = document.createElement('canvas');
-                                    kanvas.width = w;
-                                    kanvas.height = h;
-                                    const ctx = kanvas.getContext('2d', { willReadFrequently: true });
-                                    if (ctx) {
-                                        ctx.drawImage(resim, 0, 0, w, h);
-                                        const piksel = ctx.getImageData(0, 0, w, h);
-                                        const d = piksel.data;
-                                        for (let q = 0; q < d.length; q += 4) {
-                                            const r = d[q], g = d[q + 1], b = d[q + 2];
-                                            if (g > 70 && g > r * 1.18 && g > b * 1.15) {
-                                                const y = Math.round(r * 0.2126 + g * 0.7152 + b * 0.0722);
-                                                d[q] = d[q + 1] = d[q + 2] = y;
-                                            }
-                                        }
-                                        ctx.putImageData(piksel, 0, 0);
-                                        const yeniDoku = new THREE.CanvasTexture(kanvas);
-                                        yeniDoku.flipY = kaynak.flipY;
-                                        yeniDoku.wrapS = kaynak.wrapS;
-                                        yeniDoku.wrapT = kaynak.wrapT;
-                                        yeniDoku.magFilter = kaynak.magFilter;
-                                        yeniDoku.minFilter = kaynak.minFilter;
-                                        yeniDoku.anisotropy = kaynak.anisotropy;
-                                        if (kaynak.encoding !== undefined) yeniDoku.encoding = kaynak.encoding;
-                                        mat.map = yeniDoku;
-                                    }
-                                }
-                            } catch (dokuHatasi) {
-                                console.warn('[GLB araç] Gövde dokusu nötrleştirilemedi:', dokuHatasi);
-                            }
+                    // Her araç kopyası kendi materyallerini taşır; böylece bir aracın rengi diğerini boyamaz.
+                    const kopyala = mat => {
+                        if (!mat) return mat;
+                        const yeni = mat.clone();
+                        if (profil.malzemeSifirla) {
+                            // Sketchfab dışa aktarımındaki BLEND ayarı gövdeyi yarı saydam gösteriyordu.
+                            yeni.transparent = false;
+                            yeni.opacity = 1;
+                            yeni.depthWrite = true;
+                            if (yeni.emissive) yeni.emissive.setHex(0x000000);
+                            if (typeof yeni.emissiveIntensity === 'number') yeni.emissiveIntensity = 0;
                         }
-                        mat.needsUpdate = true;
-                    });
+                        yeni.needsUpdate = true;
+                        return yeni;
+                    };
+                    n.material = Array.isArray(n.material) ? n.material.map(kopyala) : kopyala(n.material);
                 });
                 hedef.add(model);
                 hedef.updateMatrixWorld(true);
-                const glbTekerler = String(anahtar).startsWith('oyuncu:') ? glbTekerleriniCikar(model, hedef) : null;
+                const glbTekerler = oyuncuModeli ? glbTekerleriniCikar(profil, kok, model, hedef) : null;
                 if (glbTekerler) {
                     model.userData.glbTekerler = glbTekerler;
                     hedef.userData.glbTekerler = glbTekerler;
                 }
                 // Model geldikten sonra yalnızca oyuncu gövdesinin prosedürel yedeğini gizle.
-                if (String(anahtar).startsWith('oyuncu:')) {
+                if (oyuncuModeli) {
                     hedef.children.forEach(c => {
                         if (c !== model) c.visible = false;
                     });
@@ -380,6 +559,7 @@
         window.GLBAracSistemi = {
             ekle,
             yukleyiciHazir,
+            profilBul,
             get ucBoyutluSurum() { return THREE.REVISION; },
             get onbellekBoyutu() { return onbellek.size; }
         };
@@ -5293,11 +5473,14 @@ const OzelArabalar = (() => {
         function glbGovdeRengiUygula(govde, no = kayit.renk) {
             if (!govde || !RENKLER[no]) return;
             const renk = new THREE.Color(RENKLER[no].renk);
+            // Boyanacak materyal adları modele göre değişir (GLB_PROFILLERI'nde tanımlı).
+            const boyaAdlari = govde.userData.glbBoyaMat;
+            if (!boyaAdlari || !boyaAdlari.length) return;
             govde.traverse(n => {
                 if (!n.isMesh) return;
                 const malzemeler = Array.isArray(n.material) ? n.material : [n.material];
                 malzemeler.forEach(mat => {
-                    if (mat && mat.name === 'Body_Shd') {
+                    if (mat && mat.color && boyaAdlari.includes(mat.name)) {
                         mat.color.copy(renk);
                         mat.needsUpdate = true;
                     }
@@ -5493,14 +5676,17 @@ const OzelArabalar = (() => {
                     const hitbox = model.userData.aracHitbox || govde.userData.glbHitbox;
                     const bounds = model.userData.aracBounds || govde.userData.glbBounds;
                     const wheelSpecs = model.userData.glbTekerler || govde.userData.glbTekerler;
+                    // Garaj vitrini ve küçük resimler de arabaKur() çağırır; yalnızca oyuncunun şu an
+                    // sürdüğü aracın ölçüleri ortak (fizik) değerlere yazılmalı, yoksa araçlar birbirine karışır.
+                    const oyuncununAraci = !!(ozelAraba && ozelAraba.govde === govde);
                     if (hitbox) {
                         govde.userData.glbHitbox = hitbox;
-                        ortakGlbHitbox = hitbox;
+                        if (oyuncununAraci) ortakGlbHitbox = hitbox;
                     }
                     if (bounds) govde.userData.glbBounds = bounds;
 
                     if (wheelSpecs && wheelSpecs.length === 4) {
-                        ortakGlbTekerSpecs = wheelSpecs;
+                        if (oyuncununAraci) ortakGlbTekerSpecs = wheelSpecs;
                         tekerlekler.forEach((t, k) => {
                             const w = wheelSpecs[k];
                             t.x = w.x; t.z = w.z;
@@ -6251,8 +6437,6 @@ const OzelArabalar = (() => {
                 yan: [-1.25, 2.4, 11, 0.7], alt: [-1.0, 3.4, 13, 0.3] }[bakis];
             if (bakis !== 'jant') grup.rotation.y = aci;
             const hedefNokta = new THREE.Vector3(0, bak, 0);
-            const eskiler = studyoSahne.children.filter(c => c.userData.vitrinArabasi);
-            eskiler.forEach(c => { c.visible = false; });
             studyoSahne.add(grup);
             const kamera = new THREE.PerspectiveCamera(24, en / boy, 0.1, 100);
             if (bakis === 'jant') {
@@ -6266,6 +6450,9 @@ const OzelArabalar = (() => {
                 kamera.lookAt(hedefNokta);
             }
             const onizlemeCiz = () => {
+                // GLB sonradan yüklenince bu işlev tekrar çağrılır; o sırada stüdyoda büyük vitrin arabası
+                // durabilir. Listeyi her çizimde yeniden al, yoksa küçük resimde iki araba üst üste çıkar.
+                const eskiler = studyoSahne.children.filter(c => c.userData.vitrinArabasi && c.visible);
                 eskiler.forEach(c => { c.visible = false; });
                 studyoSahne.add(grup);
                 renderer.setRenderTarget(hedef);
@@ -9848,7 +10035,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 28;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 29;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {
