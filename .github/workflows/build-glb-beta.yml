@@ -160,19 +160,20 @@ jobs:
           # Yeni beta surumlerinde oyun dosyasi ile GLB yukleyicisi birlikte guncellensin.
           html_fetch = "const html = await indir(adres, 'oyun.html', 60000);"
           loader_fetch = (
-              html_fetch + "\\n"
-              "    const loader = await indir(adres, 'glb-vehicle-loader.js', 60000);\\n"
-              "    if (loader.length < 10000 || !loader.includes('VEHICLE_MODELS')) throw new Error('GLB yukleyici gecersiz');"
+              html_fetch + chr(10)
+              + "    const loader = await indir(adres, 'glb-vehicle-loader.js', 60000);" + chr(10)
+              + "    if (loader.length < 10000 || !loader.includes('VEHICLE_MODELS')) throw new Error('GLB yukleyici gecersiz');"
           )
           if html_fetch not in updater:
               raise SystemExit("HATA: Guncelleyicide oyun.html indirme noktasi bulunamadi.")
           updater = updater.replace(html_fetch, loader_fetch)
+
           html_write = "fs.renameSync(gecici, path.join(klasor, 'oyun.html'));"
           loader_write = (
-              html_write + "\\n"
-              "    const loaderGecici = path.join(klasor, 'glb-vehicle-loader.js.yeni');\\n"
-              "    fs.writeFileSync(loaderGecici, loader, 'utf8');\\n"
-              "    fs.renameSync(loaderGecici, path.join(klasor, 'glb-vehicle-loader.js'));"
+              html_write + chr(10)
+              + "    const loaderGecici = path.join(klasor, 'glb-vehicle-loader.js.yeni');" + chr(10)
+              + "    fs.writeFileSync(loaderGecici, loader, 'utf8');" + chr(10)
+              + "    fs.renameSync(loaderGecici, path.join(klasor, 'glb-vehicle-loader.js'));"
           )
           if html_write not in updater:
               raise SystemExit("HATA: Guncelleyicide oyun.html kaydetme noktasi bulunamadi.")
@@ -180,6 +181,10 @@ jobs:
           if "glb-vehicle-loader.js" not in updater:
               raise SystemExit("HATA: Beta guncelleyicisi GLB yukleyicisini guncellemiyor.")
           updater_path.write_text(updater, encoding="utf-8")
+
+          # Paketlemeyi durdurmadan once updater dosyasinin JavaScript soz dizimini denetle.
+          import subprocess
+          subprocess.run(["node", "--check", str(updater_path)], check=True, capture_output=True, text=True)
           (app / "surum.json").write_text(
               json.dumps({"surum": version}, ensure_ascii=False) + "\n",
               encoding="utf-8"
