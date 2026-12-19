@@ -2645,7 +2645,7 @@ const OzelArabalar = (() => {
         detay(P, G, K) {
             const z1 = G.z1, z0 = G.z0;
 
-            // E36'nın kaput omuzları ve sade, uzun kaput yüzeyi
+            // Kaputun iki ince omuz çizgisi
             for (const x of [-0.49, 0.49]) {
                 const yol = Array.from({ length: 9 }, (_, i) => {
                     const z = 0.98 + i * 0.145;
@@ -2654,78 +2654,66 @@ const OzelArabalar = (() => {
                 P.boru('boya', yol, 0.009, 6);
             }
 
-            // Ön yüz: dört yuvarlak far ve klasik çift böbrek ızgara
+            // Dört yuvarlak far: yalnızca sağ taraf çizilir, ikiYan sol tarafı aynalar.
             P.ikiYan(Y => {
-                for (const x of [-0.70, -0.43, 0.43, 0.70]) {
+                for (const x of [0.43, 0.70]) {
                     Y.silindir('plastik', [x, 0.685, z1 + 0.018], 'z', 0.119, 0.035, 32);
                     Y.silindir('krom', [x, 0.685, z1 + 0.041], 'z', 0.101, 0.018, 32);
                     Y.silindir('cam', [x, 0.685, z1 + 0.054], 'z', 0.088, 0.012, 32);
                     Y.silindir('far', [x, 0.685, z1 + 0.063], 'z', 0.066, 0.009, 32);
                     Y.silindir('krom', [x, 0.685, z1 + 0.069], 'z', 0.018, 0.008, 16);
                 }
-                for (const x of [-0.18, 0.18]) {
-                    const w = 0.145;
-                    const outline = [[x-w,0.535,z1+0.035],[x-w*0.86,0.785,z1+0.035],[x+w*0.86,0.785,z1+0.035],[x+w,0.535,z1+0.035]];
-                    Y.levhaZ('koyu', [[x-w,0.535],[x-w*0.86,0.785],[x+w*0.86,0.785],[x+w,0.535]], z1+0.018, z1+0.045);
-                    Y.boru('krom', outline, 0.014, 8);
-                    for (let n=0;n<7;n++) {
-                        const xx=x-w*0.72+n*w*1.44/6;
-                        Y.kutu('plastik',xx,0.66,z1+0.052,0.012,0.205,0.012);
-                    }
-                }
-                // Ön sinyaller, M tamponunun siyah koruma şeridi ve alt hava girişi
-                for (const x of [-0.91,0.91]) {
-                    Y.levhaZ('sinyal', [[x-0.075,0.59],[x+0.075,0.59],[x+0.07,0.735],[x-0.07,0.735]], z1+0.02,z1+0.038);
-                    Y.kutu('plastik',x,0.465,z1+0.025,0.20,0.055,0.045);
-                    Y.levhaZ('koyu', [[x-0.075,0.285],[x+0.075,0.285],[x+0.07,0.375],[x-0.07,0.375]], z1+0.018,z1+0.04);
-                }
-                Y.kutu('plastik',0,0.455,z1+0.035,1.72,0.075,0.055);
-                Y.levhaZ('koyu',[[-0.59,0.285],[0.59,0.285],[0.55,0.425],[-0.55,0.425]],z1+0.025,z1+0.055);
-                Y.levhaZ('plastik',[[-0.62,0.265],[0.62,0.265],[0.59,0.29],[-0.59,0.29]],z1+0.025,z1+0.06);
-                Y.kutu('plaka',0,0.505,z1+0.065,0.42,0.085,0.012);
+                Y.levhaZ('sinyal', [[0.84,0.59],[0.985,0.59],[0.985,0.735],[0.84,0.735]], z1+0.02,z1+0.04);
+                Y.levhaZ('koyu', [[0.84,0.285],[0.99,0.285],[0.985,0.375],[0.84,0.375]], z1+0.018,z1+0.04);
             });
-            // Alt ızgaranın petek görünümü
+
+            // BMW'nin çift böbrek ızgarası: krom çerçeve ve dikey siyah çıtalar
+            for (const x of [-0.18, 0.18]) {
+                const w = 0.145;
+                P.levhaZ('koyu', [[x-w,0.535],[x-w*0.86,0.785],[x+w*0.86,0.785],[x+w,0.535]], z1+0.018, z1+0.045);
+                P.boru('krom', [[x-w,0.535,z1+0.047],[x-w*0.86,0.785,z1+0.047],[x+w*0.86,0.785,z1+0.047],[x+w,0.535,z1+0.047],[x-w,0.535,z1+0.047]], 0.014, 8);
+                for (let n=0;n<7;n++) {
+                    const xx=x-w*0.72+n*w*1.44/6;
+                    P.kutu('plastik',xx,0.66,z1+0.052,0.012,0.205,0.012);
+                }
+            }
+
+            // M tamponu, geniş alt hava girişi ve ön plaka
+            P.kutu('plastik',0,0.455,z1+0.035,1.72,0.075,0.055);
+            P.levhaZ('koyu',[[-0.59,0.285],[0.59,0.285],[0.55,0.425],[-0.55,0.425]],z1+0.025,z1+0.055);
+            P.kutu('plastik',0,0.268,z1+0.045,1.25,0.035,0.045);
             izgara(P,z1+0.058,0.30,0.405,0.58,0.54,4,13,'plastik');
+            P.kutu('plaka',0,0.505,z1+0.065,0.42,0.085,0.012);
             ayirici(P,G,0.235,0.055,'plastik');
 
-            // Yan gövde: E36'nın siyah koruma bandı, uzun coupe kapısı ve marşpiyel
+            // Yan gövde: siyah koruma bandı, uzun coupe kapısı ve marşpiyel
             A.yama(P,G,'plastik',-1.92,1.96,4.02,4.22,0.012);
             A.yama(P,G,'koyu',-1.78,1.82,4.19,4.27,0.008);
             A.kapiCiz(P,G,[-0.91,0.64],[0.18],6.95);
             A.yama(P,G,'krom',-1.55,-1.20,4.22,4.29,0.006);
             etekCiz(P,G,-0.92,0.98,0.225,'plastik');
 
-            // Ön çamurluk havalandırma çizgisi ve yan sinyal
+            // Ön çamurluk sinyali ve arka çamurluk çizgisi
             P.ikiYan(Y => {
                 Y.kutu('plastik',0.858,0.715,1.00,0.018,0.12,0.19);
                 Y.kutu('sinyal',0.872,0.725,1.005,0.024,0.035,0.13);
                 Y.kutu('plastik',0.86,0.71,-1.58,0.02,0.10,0.24);
             });
 
-            // Arka stoplar: kırmızı/amber bölümlü E36 yatay stop tasarımı
+            // Arka stoplar: E36'nın yatay kırmızı/amber blokları
             P.ikiYan(Y => {
-                Y.levhaZ('plastik',[[-0.79,0.59],[0.79,0.59],[0.80,0.84],[-0.80,0.84]],z0-0.035,z0-0.008);
-                for (const x of [-0.66,0.66]) {
-                    const a=Math.sign(x);
-                    Y.levhaZ('stop',[[x-0.13,0.615],[x+0.13,0.615],[x+0.13,0.81],[x-0.13,0.81]],z0-0.052,z0-0.026);
-                    Y.levhaZ('sinyal',[[x-0.13,0.615],[x-0.045*a,0.615],[x-0.045*a,0.81],[x-0.13,0.81]],z0-0.058,z0-0.05);
-                    Y.kutu('koyu',x,0.705,z0-0.061,0.012,0.16,0.012);
-                }
-                Y.kutu('plaka',0,0.60,z0-0.06,0.48,0.16,0.018);
-                Y.kutu('plastik',0,0.455,z0-0.045,1.72,0.075,0.06);
-                Y.kutu('koyu',0,0.31,z0-0.035,1.05,0.075,0.035);
+                Y.levhaZ('plastik',[[0.48,0.59],[0.80,0.59],[0.80,0.84],[0.48,0.84]],z0-0.035,z0-0.008);
+                Y.levhaZ('stop',[[0.53,0.615],[0.79,0.615],[0.79,0.81],[0.53,0.81]],z0-0.052,z0-0.026);
+                Y.levhaZ('sinyal',[[0.665,0.615],[0.79,0.615],[0.79,0.81],[0.665,0.81]],z0-0.058,z0-0.05);
+                Y.kutu('koyu',0.66,0.705,z0-0.061,0.012,0.16,0.012);
             });
+            P.kutu('plastik',0,0.455,z0-0.045,1.72,0.075,0.06);
+            P.kutu('koyu',0,0.31,z0-0.035,1.05,0.075,0.035);
             A.plakaCiz(P,0.60,z0,-1);
             for (const x of [-0.48,-0.27]) A.egzozCiz(P,x,0.34,z0-0.065,0.075);
 
-            // Bagaj kapağı kenarında çok küçük fabrika M3 lip spoiler
+            // Bagaj kapağında küçük fabrika M3 lip spoiler
             P.levhaX('boya', [[-1.88,0.94],[-2.13,0.985],[-2.15,0.955],[-2.04,0.91]],-0.66,0.66);
-            P.ikiYan(Y => {
-                Y.kutu('krom',0.16,0.88,z0-0.025,0.11,0.018,0.018);
-                Y.kutu('koyu',0.16,0.86,z0-0.032,0.045,0.025,0.012);
-            });
-
-            // Aynalar, cam silecekleri ve ince cam çevre fitilleri
             A.aynaCiz(P,G,this.kabin,'boya');
             silecek(P,K,this.kabin,-0.43,0.02);
             silecek(P,K,this.kabin,0.07,0.48);
