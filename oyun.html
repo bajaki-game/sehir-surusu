@@ -104,6 +104,7 @@
     <canvas id="harita" width="200" height="200"></canvas>
 
     <script src="three.min.js"></script>
+    <script src="glb-vehicle-loader.js"></script>
 
     <!-- ===================== MAHALLE MODELLERİ ===================== -->
     <script>
@@ -5174,6 +5175,13 @@ const OzelArabalar = (() => {
         function arabaKur(i) {
             const veri = OzelArabalar.uret(ARABALAR[i].id);
             const govde = modelGrubu(veri.govde);
+            // GLB gelene kadar mevcut geometri kullanılır; yüklendiğinde aynı gövde kabı güncellenir.
+            if (window.SehirGLB) {
+                window.SehirGLB.useBody(ARABALAR[i].id, govde, {
+                    targetWidth: Math.max(0.5, (veri.golge[0] || 3.2) - 0.7),
+                    targetLength: Math.max(1, (veri.golge[1] || 5.6) - 0.8)
+                });
+            }
             const tekerlekler = veri.tekerler.map(([x, z], k) => {
                 const r = k < 2 ? veri.rOn : veri.rArka;
                 const model = k < 2 ? veri.tekerOn : veri.tekerArka;
@@ -5307,6 +5315,8 @@ const OzelArabalar = (() => {
             const [jant, jantRenk, spoyler, kaput, neon, cam] = gorunumTemizle(gorunum);
             for (const yer of [govdeYeri, kok]) yer.children.filter(c => c.userData.gorunumEki).forEach(c => yer.remove(c));
             const ekle = (yer, nesne) => { nesne.userData.gorunumEki = true; yer.add(nesne); };
+            // GLB materyal adları model incelenince manifestte eşleştirilir.
+            if (window.SehirGLB && boya && boya.color) window.SehirGLB.applyPaint(govde, boya.color);
 
             // Cam filmi
             govde.traverse(m => {
@@ -5398,6 +5408,7 @@ const OzelArabalar = (() => {
 
         function arabaGoster(i) {
             if (ozelAraba) {
+                if (window.SehirGLB) window.SehirGLB.release(ozelAraba.govde);
                 kasaIc.remove(ozelAraba.govde);
                 ozelAraba.tekerlekler.forEach(t => carGroup.remove(t.pivot));
                 ozelAraba = null;
@@ -5417,6 +5428,10 @@ const OzelArabalar = (() => {
             alevler.forEach((a, k) => a.position.set(egzozlar[k][0], egzozlar[k][1], egzozlar[k][2] - 0.08));
             oyuncuGolgesi.scale.set(veri ? veri.golge[0] / 2.5 : 1, veri ? veri.golge[1] / 5.4 : 1, 1);
             izSeritleri.forEach(s => { s.noktalar = []; s.m.visible = false; s.kopuk = true; });
+            const oyuncuGovdeRef = ozelAraba.govde;
+            oyuncuGovdeRef.userData.ssGLBOnReady = () => {
+                if (ozelAraba && ozelAraba.govde === oyuncuGovdeRef) oyuncuGorunumu();
+            };
             oyuncuGorunumu();
             oyuncuAyari();
         }
@@ -5684,6 +5699,7 @@ const OzelArabalar = (() => {
             vitrin.aktif = true;
             const sahne = document.getElementById('garajEkran').classList.contains('arabaModu') ? studyoSahne : vitrinSahne;
             if (vitrin.arac !== i) {
+                if (vitrin.parcalar && window.SehirGLB) window.SehirGLB.release(vitrin.parcalar.govde);
                 if (vitrin.grup && vitrin.grup.parent) vitrin.grup.parent.remove(vitrin.grup);
                 const grup = new THREE.Group();
                 const { govde, tekerlekler: tekerListesi } = arabaKur(i);
@@ -5699,6 +5715,13 @@ const OzelArabalar = (() => {
             sahne.add(vitrin.grup);   // araba hangi sahne açıksa oraya taşınır
             gorunumUygula(vitrin.parcalar.govde, vitrin.parcalar.kasaG, vitrin.grup, vitrin.parcalar.tekerListesi, i, gorunum, boyaMat);
             ayarUygula(vitrin.parcalar.tekerListesi, vitrin.parcalar.kasaG, kayit.ayar[i], 0);
+            const vitrinParcalarRef = vitrin.parcalar;
+            vitrin.parcalar.govde.userData.ssGLBOnReady = () => {
+                if (vitrin.parcalar !== vitrinParcalarRef) return;
+                gorunumUygula(vitrinParcalarRef.govde, vitrinParcalarRef.kasaG, vitrin.grup,
+                    vitrinParcalarRef.tekerListesi, i, gorunum, boyaMat);
+                ayarUygula(vitrinParcalarRef.tekerListesi, vitrinParcalarRef.kasaG, kayit.ayar[i], 0);
+            };
         }
         // Araba seçme ekranının karanlık stüdyosu
         const studyoSahne = new THREE.Scene();
@@ -5771,6 +5794,7 @@ const OzelArabalar = (() => {
             renderer.readRenderTargetPixels(hedef, 0, 0, en, boy, piksel);
             renderer.setRenderTarget(null);
             studyoSahne.remove(grup);
+            if (window.SehirGLB) window.SehirGLB.release(govde);
             eskiler.forEach(c => { c.visible = true; });
             hedef.dispose();
             const tuval = document.createElement('canvas');
@@ -9629,6 +9653,18 @@ const Gorevler = (() => {
         const gorunen = document.querySelector(`#garajEkran .bolum[data-s~="${sekme}"] .serit .secili`);
         if (gorunen) gorunen.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+
+    let glbGarajYenileBekliyor = false;
+    window.addEventListener('sehir-glb-ready', () => {
+        if (typeof kucukResimler !== 'undefined' && kucukResimler && kucukResimler.clear) kucukResimler.clear();
+        const ekran = document.getElementById('garajEkran');
+        if (!ekran || ekran.style.display !== 'block' || glbGarajYenileBekliyor) return;
+        glbGarajYenileBekliyor = true;
+        requestAnimationFrame(() => {
+            glbGarajYenileBekliyor = false;
+            if (ekran.style.display === 'block') garajiCiz();
+        });
+    });
 
     window.addEventListener('keydown', e => {
         if (e.key !== 'Escape') return;
