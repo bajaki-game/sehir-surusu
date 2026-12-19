@@ -126,7 +126,7 @@
             if (!yukleyiciSozu) {
                 yukleyiciSozu = new Promise((resolve, reject) => {
                     const rev = Number.parseInt(THREE.REVISION, 10);
-                    if (!Number.isFinite(rev) || rev > 148) {
+                    if (!Number.isFinite(rev) || rev >= 148) {
                         reject(new Error('Bu Three.js sürümü için eşleşen klasik GLTFLoader bulunamadı (r' + THREE.REVISION + ').'));
                         return;
                     }
@@ -7604,7 +7604,7 @@ const OzelArabalar = (() => {
             oyuncuStopMat.emissiveIntensity = frenYapiyor ? 2.5 : 0.7;
 
             for (const a of alevler) {
-                a.visible = false; // GLB araçlarının egzoz noktaları bağlanınca yeniden etkinleştirilecek.
+                a.visible = !!carGroup.userData.glbModelYuklu && nitroAktif;
                 if (nitroAktif) a.scale.set(1, 1, 0.7 + Math.random() * 0.6);
             }
             if (ses) ses.nitroGain.gain.setTargetAtTime(nitroAktif ? 0.14 * (window.sehirSesAyarlar?.nitro ?? 1) : 0, ses.ctx.currentTime, 0.08);
@@ -7630,9 +7630,10 @@ const OzelArabalar = (() => {
                 kv.m.position.z += kv.vz * delta;
             }
 
-            if (!window.GLB_ARAC_HAZIRLIK && oyun.can < 35 && Math.random() < 0.25) {
+            if (carGroup.userData.glbModelYuklu && oyun.can < 35 && Math.random() < 0.25) {
                 dumanUret(carGroup.position.x + snAci * 1.7, 0.7, carGroup.position.z + csAci * 1.7, 0, 0, 0x45474c);
             }
+            oyuncuGolgesi.visible = !!carGroup.userData.glbModelYuklu;
             oyuncuGolgesi.position.y = 0.05;
             tamirGuncelle(delta);
             if (bildirimSure > 0) {
@@ -8845,8 +8846,13 @@ const Gorevler = (() => {
             dinamikLambalar.forEach(pl => pl.intensity = 0);
         }
 
-        spotlar.forEach(sp => sp.intensity = farAcik ? 1.2 + 1.6 * gecelik : 0);
-        oyuncuHavuzMat.opacity = farAcik ? 0.05 + 0.65 * gecelik : 0;
+        const glbAracHazir = !!carGroup.userData.glbModelYuklu;
+        spotlar.forEach(sp => {
+            sp.visible = glbAracHazir;
+            sp.intensity = farAcik && glbAracHazir ? 1.2 + 1.6 * gecelik : 0;
+        });
+        oyuncuHavuz.visible = glbAracHazir;
+        oyuncuHavuzMat.opacity = farAcik && glbAracHazir ? 0.05 + 0.65 * gecelik : 0;
 
         const s = (t * 24 + 6) % 24;
         const ss = Math.floor(s), dd = Math.floor((s - ss) * 60);
