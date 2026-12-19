@@ -161,6 +161,24 @@
             const istek = sahneYukle(url).then(kok => {
                 const model = kok.clone(true);
                 model.name = model.name || ('GLB_' + anahtar);
+                // GLB'nin ölçeği ve orijini farklı olsa da binek araç boyutuna getir.
+                model.updateMatrixWorld(true);
+                const kutu = new THREE.Box3().setFromObject(model);
+                const boyut = new THREE.Vector3();
+                const merkez = new THREE.Vector3();
+                kutu.getSize(boyut);
+                kutu.getCenter(merkez);
+                const hedefUzunluk = 4.7;
+                const mevcutUzunluk = Math.max(boyut.x, boyut.z);
+                if (Number.isFinite(mevcutUzunluk) && mevcutUzunluk > 0.001) {
+                    model.scale.multiplyScalar(hedefUzunluk / mevcutUzunluk);
+                    model.updateMatrixWorld(true);
+                    const olcekliKutu = new THREE.Box3().setFromObject(model);
+                    olcekliKutu.getCenter(merkez);
+                    model.position.x -= merkez.x;
+                    model.position.z -= merkez.z;
+                    model.position.y -= olcekliKutu.min.y;
+                }
                 model.traverse(n => {
                     if (n.isMesh) {
                         n.castShadow = true;
@@ -168,6 +186,12 @@
                     }
                 });
                 hedef.add(model);
+                // Model geldikten sonra yalnızca oyuncu gövdesinin prosedürel yedeğini gizle.
+                if (String(anahtar).startsWith('oyuncu:')) {
+                    hedef.children.forEach(c => {
+                        if (c !== model && c.isGroup) c.visible = false;
+                    });
+                }
                 hedef.userData.glbModelYuklu = true;
                 hedef.userData.glibModeller[anahtar] = model;
                 for (let p = hedef; p; p = p.parent) p.userData.glbModelYuklu = true;
@@ -5208,9 +5232,26 @@ const OzelArabalar = (() => {
         arabaYansimasi(1);
 
         const geometriOnbellek = new Map();
-        // Eski prosedürel araç ağları devre dışı. Araç gövdesi GLB ile doldurulacak.
+        // GLB yüklenene kadar eski prosedürel model görünür kalır (yedek görünüm).
         function modelGrubu(parcalar) {
-            return new THREE.Group();
+            const grup = new THREE.Group();
+            let geolar = geometriOnbellek.get(parcalar);
+            if (!geolar) {
+                geolar = Object.keys(parcalar).map(ad => {
+                    const g = new THREE.BufferGeometry();
+                    g.setAttribute('position', new THREE.BufferAttribute(parcalar[ad].pos, 3));
+                    g.setAttribute('normal', new THREE.BufferAttribute(parcalar[ad].nor, 3));
+                    g.computeBoundingSphere();
+                    return [ad, g];
+                });
+                geometriOnbellek.set(parcalar, geolar);
+            }
+            for (const [ad, g] of geolar) {
+                const m = new THREE.Mesh(g, arabaMalzemeleri[ad]);
+                m.castShadow = m.receiveShadow = renderer.shadowMap.enabled === true;
+                grup.add(m);
+            }
+            return grup;
         }
 
         // Bir arabanın gövdesini ve dört tekerleğini kurar
