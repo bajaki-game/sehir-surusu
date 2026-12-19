@@ -6,6 +6,7 @@ on:
       - glb-arac-donusturme
     paths:
       - oyun.html
+      - surum.json
       - .github/workflows/build-glb-test.yml
   workflow_dispatch:
 
@@ -24,6 +25,7 @@ jobs:
         run: |
           python - <<'PY'
           import hashlib
+          import json
           import pathlib
           import re
           import shutil
@@ -33,6 +35,13 @@ jobs:
           game_html = pathlib.Path("oyun.html")
           if not source.is_file() or not game_html.is_file():
               raise SystemExit("HATA: Kaynak ZIP veya test dalındaki oyun.html bulunamadı.")
+
+          branch_version_data = json.loads(pathlib.Path("surum.json").read_text(encoding="utf-8"))
+          branch_version = int(branch_version_data["surum"])
+          html_text = game_html.read_text(encoding="utf-8")
+          html_version_match = re.search(r"const\s+OYUN_SURUMU\s*=\s*(\d+)", html_text)
+          if not html_version_match or int(html_version_match.group(1)) != branch_version:
+              raise SystemExit("HATA: oyun.html sürümü ile test dalındaki surum.json eşleşmiyor.")
 
           build = pathlib.Path("build_glb_test")
           if build.exists():
@@ -51,6 +60,7 @@ jobs:
                   f"{package_root}/app/oyun.html",
                   f"{package_root}/app/three.min.js",
                   f"{package_root}/app/guncelleyici.js",
+                  f"{package_root}/app/surum.json",
               ]
               missing = [p for p in required if p not in names]
               if missing:
@@ -62,9 +72,6 @@ jobs:
           three_text = (app / "three.min.js").read_text(encoding="utf-8", errors="replace")
           match = re.search(r"const\s+([A-Za-z_$][\w$]*)\s*=\s*['\"](\d+)['\"]", three_text)
           if not match or not re.search(r"\.REVISION\s*=\s*" + re.escape(match.group(1)) + r"\b", three_text):
-              hits = [three_text[max(0, i - 80):i + 120] for i in [m.start() for m in re.finditer("REVISION", three_text)][:5]]
-              print("REVISION metin parçaları:", repr(hits))
-              print("three.min.js ilk 500 karakter:", repr(three_text[:500]))
               raise SystemExit("HATA: THREE.REVISION bulunamadı; sürüm uyumu doğrulanamadı.")
           revision = int(match.group(2))
           if revision >= 148:
@@ -73,35 +80,35 @@ jobs:
                   "r147 ve öncesini destekliyor. Uyumsuz paket dağıtılmadı."
               )
 
-          # Test HTML'sini sadece test paketinin içine koy; GitHub main ve kaynak ZIP değişmez.
+          # Test HTML'sini yalnızca ayrı test paketine kopyala.
           shutil.copy2(game_html, app / "oyun.html")
 
-          updater = (app / "guncelleyici.js").read_text(encoding="utf-8", errors="replace")
-          main_js = (app / "main.js").read_text(encoding="utf-8", errors="replace")
-          local_version = app / "surum.json"
-          updater_info = "app/surum.json mevcut" if local_version.exists() else "app/surum.json yok"
+          # Kurulum paketinin otomatik güncellemesi de yalnızca test dalını izlesin.
+          updater_path = app / "guncelleyici.js"
+          updater = updater_path.read_text(encoding="utf-8")
+          old_url = "https://raw.githubusercontent.com/bajaki-game/sehir-surusu/main/"
+          test_url = "https://raw.githubusercontent.com/bajaki-game/sehir-surusu/glb-arac-donusturme/"
+          if old_url in updater:
+              updater = updater.replace(old_url, test_url)
+          if test_url not in updater:
+              raise SystemExit("HATA: Kurulum güncelleyicisi test dalına yönlendirilemedi.")
+          updater_path.write_text(updater, encoding="utf-8")
+          (app / "surum.json").write_text(
+              json.dumps({"surum": branch_version}, ensure_ascii=False) + "\n",
+              encoding="utf-8"
+          )
 
           report = [
               "GLB TEST PAKETİ DENETİMİ",
               f"Three.js revision: r{revision}",
-              f"Yerel sürüm dosyası: {updater_info}",
-              f"guncelleyici.js boyutu: {len(updater)} karakter",
-              f"main.js boyutu: {len(main_js)} karakter",
+              f"Test oyun sürümü: {branch_version}",
+              "Otomatik güncelleme kaynağı: glb-arac-donusturme test dalı",
               f"Test oyun.html boyutu: {(app / 'oyun.html').stat().st_size} bayt",
-              "Paket içindeki oyun.html, glb-arac-donusturme dalından kopyalandı.",
+              "Oyunun HTML dosyası test dalından kopyalandı.",
+              "Yerel sürüm bilgisi test dalının surum.json dosyasıyla eşitlendi.",
               "Orijinal Sehir_Surusu_Kurulum.zip ve main dalı değiştirilmedi.",
           ]
           (build / "DENETIM_RAPORU.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
-
-          print("\n".join(report))
-          print("\n--- GÜNCELLEYİCİ ÖNEMLİ SATIRLAR ---")
-          for line in updater.splitlines():
-              if any(k in line.lower() for k in ["surum", "version", "oyun.html", "raw.githubusercontent", "fetch("]):
-                  print(line[:500])
-          print("\n--- ELECTRON BAŞLATMA SATIRLARI ---")
-          for line in main_js.splitlines():
-              if any(k in line.lower() for k in ["loadfile", "oyun.html", "guncelleyici", "surum"]):
-                  print(line[:500])
 
           output = pathlib.Path("Sehir_Surusu_GLB_TEST_Kurulum.zip")
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
@@ -118,7 +125,14 @@ jobs:
               if not any(n.endswith("/app/oyun.html") for n in final_names):
                   raise SystemExit("HATA: Test oyun.html son ZIP içinde yok.")
 
+          # Paket içindeki sürüm/yönlendirme ayarlarını yeniden doğrula.
+          final_updater = updater_path.read_text(encoding="utf-8")
+          final_version = json.loads((app / "surum.json").read_text(encoding="utf-8"))["surum"]
+          if test_url not in final_updater or int(final_version) != branch_version:
+              raise SystemExit("HATA: Test paketi güncelleme ayarı veya sürüm bilgisi yanlış.")
+
           digest = hashlib.sha256(output.read_bytes()).hexdigest()
+          print("\n".join(report))
           print(f"ZIP boyutu: {output.stat().st_size} bayt")
           print(f"SHA256: {digest}")
           print("ZIP bütünlük testi: BAŞARILI")
