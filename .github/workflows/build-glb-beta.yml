@@ -57,11 +57,11 @@ jobs:
           html_text = game_html.read_text(encoding="utf-8")
           loader_text = loader_file.read_text(encoding="utf-8")
 
-          html_version = re.search(r"const\\s+OYUN_SURUMU\\s*=\\s*(\\d+)", html_text)
+          html_version = re.search(r"const\s+OYUN_SURUMU\s*=\s*(\d+)", html_text)
           if not html_version or int(html_version.group(1)) != version:
               raise SystemExit("HATA: oyun.html surumu ile surum.json eslesmiyor.")
 
-          if not re.search(r'<script\\s+src=["\\']glb-vehicle-loader\\.js["\\']', html_text):
+          if '<script src="glb-vehicle-loader.js"></script>' not in html_text:
               raise SystemExit("HATA: oyun.html GLB arac yukleyicisini cagirmiyor.")
 
           asset_base = f"https://raw.githubusercontent.com/bajaki-game/sehir-surusu/{branch}/assets/vehicles/"
@@ -119,8 +119,8 @@ jobs:
           package = build / package_root
           app = package / "app"
           three_text = (app / "three.min.js").read_text(encoding="utf-8", errors="replace")
-          three_match = re.search(r"const\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*['\\"](\\d+)['\\"]", three_text)
-          if not three_match or not re.search(r"\\.REVISION\\s*=\\s*" + re.escape(three_match.group(1)) + r"\\b", three_text):
+          three_match = re.search(r"const\s+([A-Za-z_$][\w$]*)\s*=\s*['\"](\d+)['\"]", three_text)
+          if not three_match or not re.search(r"\.REVISION\s*=\s*" + re.escape(three_match.group(1)) + r"\b", three_text):
               raise SystemExit("HATA: Paket icindeki Three.js surumu dogrulanamadi.")
           three_revision = int(three_match.group(2))
           if three_revision >= 148:
@@ -134,19 +134,19 @@ jobs:
 
           # Beta kurulumu normal oyunun kurulum klasorunu veya kisayolunu kullanmaz.
           setup_path = package / "KURULUM.bat"
-          setup = setup_path.read_text(encoding="utf-8").replace("\\r\\n", "\\n")
-          normal_target = 'set "HEDEF=%LOCALAPPDATA%\\\\SehirSurusu"'
-          beta_target = 'set "HEDEF=%LOCALAPPDATA%\\\\SehirSurusu_GLB_BETA"'
+          setup = setup_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+          normal_target = 'set "HEDEF=%LOCALAPPDATA%\\SehirSurusu"'
+          beta_target = 'set "HEDEF=%LOCALAPPDATA%\\SehirSurusu_GLB_BETA"'
           if normal_target not in setup:
               raise SystemExit("HATA: Normal oyun kurulum hedefi bulunamadi; guvenlik icin paketleme durduruldu.")
           setup = setup.replace(normal_target, beta_target)
-          normal_shortcut = "Desktop')+'\\\\Sehir Surusu.lnk'"
-          beta_shortcut = "Desktop')+'\\\\Sehir Surusu - GLB Beta.lnk'"
+          normal_shortcut = "Desktop')+'\\Sehir Surusu.lnk'"
+          beta_shortcut = "Desktop')+'\\Sehir Surusu - GLB Beta.lnk'"
           if normal_shortcut not in setup:
               raise SystemExit("HATA: Normal masaustu kisayolu bulunamadi.")
           setup = setup.replace(normal_shortcut, beta_shortcut)
           setup = setup.replace('Sehir Surusu" kisayolu eklendi.', 'Sehir Surusu - GLB Beta" kisayolu eklendi.')
-          setup_path.write_text(setup.replace("\\n", "\\r\\n"), encoding="utf-8")
+          setup_path.write_text(setup.replace("\n", "\r\n"), encoding="utf-8")
 
           # Kurulumdan sonraki guncellemeler de yalnizca GLB beta dalini izler.
           updater_path = app / "guncelleyici.js"
@@ -158,20 +158,20 @@ jobs:
               raise SystemExit("HATA: Beta guncelleyici adresi ayarlanamadi.")
           updater_path.write_text(updater, encoding="utf-8")
           (app / "surum.json").write_text(
-              json.dumps({"surum": version}, ensure_ascii=False) + "\\n",
+              json.dumps({"surum": version}, ensure_ascii=False) + "\n",
               encoding="utf-8"
           )
 
           instructions = (
-              "SEHIR SURUSU - GLB BETA KURULUMU\\n\\n"
-              "1) ZIP dosyasini Tumunu Ayikla ile bir klasore cikartin.\\n"
-              "2) KURULUM.bat dosyasina cift tiklayin.\\n"
-              "3) Masaustunde 'Sehir Surusu - GLB Beta' kisayolu olusur.\\n\\n"
-              "ONEMLI: Bu beta %LOCALAPPDATA%\\\\SehirSurusu_GLB_BETA klasorune kurulur. "
-              "Normal oyunun %LOCALAPPDATA%\\\\SehirSurusu klasorune ve normal kisayoluna dokunmaz.\\n\\n"
+              "SEHIR SURUSU - GLB BETA KURULUMU\n\n"
+              "1) ZIP dosyasini Tumunu Ayikla ile bir klasore cikartin.\n"
+              "2) KURULUM.bat dosyasina cift tiklayin.\n"
+              "3) Masaustunde 'Sehir Surusu - GLB Beta' kisayolu olusur.\n\n"
+              "ONEMLI: Bu beta %LOCALAPPDATA%\\SehirSurusu_GLB_BETA klasorune kurulur. "
+              "Normal oyunun %LOCALAPPDATA%\\SehirSurusu klasorune ve normal kisayoluna dokunmaz.\n\n"
               "GLB modelleri beta dalindaki GitHub adreslerinden indirilir. Model yuklemesi icin internet gerekir. "
-              "GLB yuklenemezse mevcut prosedurel arac modeli yedek olarak kalir.\\n\\n"
-              "Bu bir test surumudur; araclarin gorunusu ve surus davranisi oyunda kontrol edilmelidir.\\n"
+              "GLB yuklenemezse mevcut prosedurel arac modeli yedek olarak kalir.\n\n"
+              "Bu bir test surumudur; araclarin gorunusu ve surus davranisi oyunda kontrol edilmelidir.\n"
           )
           (package / "OKU.txt").write_text(instructions, encoding="utf-8")
 
@@ -187,7 +187,7 @@ jobs:
               "Masaustu kisayolu: Sehir Surusu - GLB Beta",
               "Ana oyun kurulum klasoru, main dali ve kaynak ZIP degistirilmedi.",
           ]
-          (build / "DENETIM_RAPORU.txt").write_text("\\n".join(report) + "\\n", encoding="utf-8")
+          (build / "DENETIM_RAPORU.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
 
           output = pathlib.Path("Sehir_Surusu_GLB_BETA.zip")
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
@@ -219,7 +219,7 @@ jobs:
                   raise SystemExit("HATA: Son ZIP guncelleyicisi beta dalina bakmiyor.")
 
           digest = hashlib.sha256(output.read_bytes()).hexdigest()
-          print("\\n".join(report))
+          print("\n".join(report))
           print(f"ZIP boyutu: {output.stat().st_size} bayt")
           print(f"SHA256: {digest}")
           print("ZIP butunluk ve dosya eslesme testleri: BASARILI")
