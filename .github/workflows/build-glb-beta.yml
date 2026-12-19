@@ -156,6 +156,29 @@ jobs:
           updater = updater.replace(main_url, beta_url)
           if beta_url not in updater:
               raise SystemExit("HATA: Beta guncelleyici adresi ayarlanamadi.")
+
+          # Yeni beta surumlerinde oyun dosyasi ile GLB yukleyicisi birlikte guncellensin.
+          html_fetch = "const html = await indir(adres, 'oyun.html', 60000);"
+          loader_fetch = (
+              html_fetch + "\\n"
+              "    const loader = await indir(adres, 'glb-vehicle-loader.js', 60000);\\n"
+              "    if (loader.length < 10000 || !loader.includes('VEHICLE_MODELS')) throw new Error('GLB yukleyici gecersiz');"
+          )
+          if html_fetch not in updater:
+              raise SystemExit("HATA: Guncelleyicide oyun.html indirme noktasi bulunamadi.")
+          updater = updater.replace(html_fetch, loader_fetch)
+          html_write = "fs.renameSync(gecici, path.join(klasor, 'oyun.html'));"
+          loader_write = (
+              html_write + "\\n"
+              "    const loaderGecici = path.join(klasor, 'glb-vehicle-loader.js.yeni');\\n"
+              "    fs.writeFileSync(loaderGecici, loader, 'utf8');\\n"
+              "    fs.renameSync(loaderGecici, path.join(klasor, 'glb-vehicle-loader.js'));"
+          )
+          if html_write not in updater:
+              raise SystemExit("HATA: Guncelleyicide oyun.html kaydetme noktasi bulunamadi.")
+          updater = updater.replace(html_write, loader_write)
+          if "glb-vehicle-loader.js" not in updater:
+              raise SystemExit("HATA: Beta guncelleyicisi GLB yukleyicisini guncellemiyor.")
           updater_path.write_text(updater, encoding="utf-8")
           (app / "surum.json").write_text(
               json.dumps({"surum": version}, ensure_ascii=False) + "\n",
@@ -215,8 +238,8 @@ jobs:
               if beta_target not in final_setup or beta_shortcut not in final_setup:
                   raise SystemExit("HATA: Son ZIP normal oyun kurulum yolunu ayirmiyor.")
               final_updater = z.read(updater_inside).decode("utf-8", errors="replace")
-              if beta_url not in final_updater:
-                  raise SystemExit("HATA: Son ZIP guncelleyicisi beta dalina bakmiyor.")
+              if beta_url not in final_updater or "glb-vehicle-loader.js" not in final_updater:
+                  raise SystemExit("HATA: Son ZIP guncelleyicisi beta dalina veya GLB yukleyicisine bakmiyor.")
 
           digest = hashlib.sha256(output.read_bytes()).hexdigest()
           print("\n".join(report))
