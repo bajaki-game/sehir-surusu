@@ -27,7 +27,6 @@ jobs:
           import pathlib
           import re
           import shutil
-          import sys
           import zipfile
 
           source = pathlib.Path("Sehir_Surusu_Kurulum.zip")
@@ -61,7 +60,7 @@ jobs:
           package = build / package_root
           app = package / "app"
           three_text = (app / "three.min.js").read_text(encoding="utf-8", errors="replace")
-          match = re.search(r"REVISION\\s*=\\s*['\\\"]?(\\d+)", three_text)
+          match = re.search(r"REVISION\s*=\s*['\"]?(\d+)", three_text)
           if not match:
               raise SystemExit("HATA: Paket içindeki THREE.REVISION bulunamadı; sürüm uyumu doğrulanamadı.")
           revision = int(match.group(1))
@@ -79,7 +78,6 @@ jobs:
           local_version = app / "surum.json"
           updater_info = "app/surum.json mevcut" if local_version.exists() else "app/surum.json yok"
 
-          # Derleme raporu: Electron giriş ve güncelleme akışını incelemeyi kolaylaştırır.
           report = [
               "GLB TEST PAKETİ DENETİMİ",
               f"Three.js revision: r{revision}",
@@ -90,7 +88,7 @@ jobs:
               "Paket içindeki oyun.html, glb-arac-donusturme dalından kopyalandı.",
               "Orijinal Sehir_Surusu_Kurulum.zip ve main dalı değiştirilmedi.",
           ]
-          (build / "DENETIM_RAPORU.txt").write_text("\\n".join(report) + "\\n", encoding="utf-8")
+          (build / "DENETIM_RAPORU.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
 
           output = pathlib.Path("Sehir_Surusu_GLB_TEST_Kurulum.zip")
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
@@ -108,7 +106,7 @@ jobs:
                   raise SystemExit("HATA: Test oyun.html son ZIP içinde yok.")
 
           digest = hashlib.sha256(output.read_bytes()).hexdigest()
-          print("\\n".join(report))
+          print("\n".join(report))
           print(f"ZIP boyutu: {output.stat().st_size} bayt")
           print(f"SHA256: {digest}")
           print("ZIP bütünlük testi: BAŞARILI")
