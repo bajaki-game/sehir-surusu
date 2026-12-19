@@ -1,35 +1,30 @@
-# GLB araç modelleri
+# Şehir Sürüşü — GLB araç modelleri
 
-Bu klasör, Şehir Sürüşü'nün altı oyuncu aracı için GLB dosyalarının konacağı yerdir.
+Bu klasörde oyunun altı oyuncu aracı için gerçek GLB dosyaları bulunur. GLB dosyaları, araç başına ayrı ayarlarla `glb-vehicle-loader.js` içinden yüklenir.
 
-## Beklenen dosya adları
+## Araç eşleştirmeleri
 
-- `assets/vehicles/baslangic.glb` — Kuzey 3.0 Coupe
-- `assets/vehicles/kivilcim.glb` — Kıvılcım RS
-- `assets/vehicles/boga.glb` — Boğa V8
-- `assets/vehicles/daghan.glb` — Dağhan 4x4
-- `assets/vehicles/poyraz.glb` — Poyraz GT
-- `assets/vehicles/kasirga.glb` — Kasırga X
+| Oyun aracı | GLB dosyası | Model tipi |
+|---|---|---|
+| Kuzey 3.0 Coupe | `opel_astra_j_sedan.glb` | Kompakt sedan; oyun aracının adıyla birebir aynı kasa değildir. |
+| Kıvılcım RS | `1997_fso_polonez_mr97_lp (1).glb` | Hatchback |
+| Boğa V8 | `dodge_challenger_-_muscle_car_-_low-poly (1) (1).glb` | Kas arabası |
+| Dağhan 4x4 | `2003_cadillac_escalade_esv.glb` | SUV |
+| Poyraz GT | `1993_mitsubishi_galant.glb` | Orta boy sedan |
+| Kasırga X | `chevrolet_camaro_car_freee.glb` | Dosya adında Camaro yazsa da iç mesh adlarında Senna ibareleri var; gerçek model kimliği oyun içinde görsel olarak ayrıca doğrulanmalı. |
 
-Dosyalar henüz eklenmedi. Gerçek dosyalar gelmeden manifest içine uydurma URL yazılmaz.
+## Tekerlek ve model bağlantısı
 
-## Model teslim kontrolü
+- Astra, Polonez ve Galant için GLB içindeki dört tekerlek düğümünün yeri ve boyutu okunur. Görselde çift teker oluşmaması için kaynak tekerlekler gizlenir; oyunun dönen, kamber ayarı ve jant modifiyesi destekleyen tekerlekleri bu merkezlere taşınır.
+- Escalade tekerlek merkezleri iskelet düğümlerinden okunur. İskeletli model kopyalanırken `SkeletonUtils.clone` kullanılır; kaynak jant/lastik materyalleri gizlenerek oyunun tekerlekleri kullanılır.
+- Challenger'ın lastikleri tek GLB grubunda olduğundan ölçülmüş dört merkez kullanılır ve `Tyres_Geo` gizlenir.
+- Senna ibareli dosyanın lastik meshleri, gövde ölçüleriyle aynı ölçeği kullanmıyor. Kaynak lastikler gizlenir; geçici olarak gövde ölçüsüne göre belirlenmiş tekerlek merkezleri kullanılır. Bu modelin tekerlek konumu tarayıcı içi görüntüyle özellikle doğrulanmalıdır.
+- GLB yüklemesi başarısız olursa oyundaki prosedürel gövde ve tekerlekler korunur.
 
-Model başına oyuna bağlamadan önce şu kontroller yapılır:
+## Kontroller ve sınırlar
 
-1. GLB açılabiliyor mu; geometri, materyal ve doku referansları eksiksiz mi?
-2. Ön yönü, yukarı ekseni, ölçeği ve gövde merkez noktası doğru mu?
-3. Tekerlekler ayrı ve isimleri anlaşılır düğümler mi? Ön/arka ve sağ/sol eşleştirmesi, dönüş ekseni ve pivotları gerçek modelden ölçülür.
-4. Boya, cam, far, fren lambası ve kaput materyallerinin/düğümlerinin adları belirlenir; böylece renk, cam filmi, gece farı, fren ışığı ve kaput modifiyesi doğru yüzeye uygulanır.
-5. Jant, kaput, spoyler ve neon gibi modifiye parçalarıyla çakışma veya eski görsel kalması kontrol edilir.
-6. Oyuncu aracı, garaj vitrini, araç seçim küçük resimleri ve çok oyunculu diğer oyuncu görünümü ayrı ayrı denenir.
-
-## Teknik notlar
-
-- Oyun koordinatlarında yukarı eksen Y, araç ileri yönü +Z'dir. Modelin gerçek yönü incelenmeden dönüş açısı kesin kabul edilmez.
-- GLB'nin doku görsellerini dosyanın içine gömmek tercih edilir; harici dosya yolları ve CORS kaynaklı yükleme sorunları önlenir. Sıkıştırılmış geometri/doku uzantıları model geldikten sonra ayrıca doğrulanır.
-- Tekerlek düğümleri dosya görülmeden otomatik tahmin edilmez. Gerçek GLB'deki tekerlek düğüm adları `hideNodes` listesine eklendiğinde çift teker görüntüsü önlenir; bu aşamada mevcut dönen tekerlek/fizik sistemi korunur. Sonraki aşamada model tekerlekleri gerçek pivotlara bağlanır.
-- Ayrı bir kaput yüzeyi bulunamazsa GLB üzerinde eski prosedürel kaput yaması gösterilmez; böylece kaputun yanlış yerde yüzmesi engellenir. Kaput modifiyesi o model için yüzey eşleştirmesi yapılınca açılır.
-- Çarpışma, egzoz alevleri, iç kamera ve fizik ölçüleri de modelin gerçek boyutu ölçülünce araç başına doğrulanır; görselin ölçeklenmesi bu verileri tek başına değiştirmez.
-- `glb-vehicle-loader.js` dosyasındaki `VEHICLE_MODELS` manifesti, gerçek dosya yolları ve modelin ölçüm sonuçları geldikten sonra doldurulur.
-- Model yüklemesi başarısız olursa mevcut prosedürel model ekranda kalır; oyun açılışını GLB hatasına bağlamaz.
+- Altı dosyanın GLB 2.0 başlığı, sahne düğümleri, meshleri, materyalleri ve tekerlek düğümleri yapısal olarak incelendi.
+- GLB yükleyicisi ve `oyun.html` içindeki 10 JavaScript bloğu statik sözdizimi kontrolünden geçirildi.
+- Bu kontroller tarayıcıda gerçek sürüş testi değildir. Araçların ekranda yönü, zemine oturması, jant ölçeği, far/fren materyalleri ve çok oyunculu görünümü gerçek oyunda ayrıca denenmelidir.
+- Çarpışma kutuları, iç kamera, egzoz/alev noktaları ve ayrı kaput yüzeyi olan/olmayan araçların kaput modifiyesi henüz bütün araçlarda görsel olarak doğrulanmadı.
+- `Sehir_Surusu_Kurulum.zip` içinde ayrı bir `app/oyun.html` ve `app/three.min.js` kopyası bulunuyor. Bu ZIP henüz yeni GLB yükleyicisi ve altı modelle yeniden oluşturulmadı; kurulum paketine dağıtılacak sürüm olarak henüz kullanılmamalı.
