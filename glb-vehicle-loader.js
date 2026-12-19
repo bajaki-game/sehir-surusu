@@ -15,6 +15,9 @@
     };
 
     const states = new Map();
+    const loadQueue = [];
+    const MAX_CONCURRENT_LOADS = 2;
+    let activeLoads = 0;
     let loaderPromise = null;
 
     function emit(name, detail) {
@@ -93,8 +96,12 @@
         const roles = config.materials || {};
         if (matchName(names, roles.paint)) return 'paint';
         if (matchName(names, roles.glass)) return 'glass';
+        if (matchName(names, roles.stop)) return 'stop';
+        if (matchName(names, roles.far)) return 'far';
         if (/paint|bodywork|carbody|car_paint|carpaint|kaporta|boya|exterior/.test(names)) return 'paint';
         if (/glass|window|windshield|windscreen|cam/.test(names)) return 'glass';
+        if (/brake.?light|tail.?light|taillight|rear.?light|stop.?lamp|\\bstop\\b|fren/.test(names)) return 'stop';
+        if (/head.?light|headlamp|front.?lamp|front.?light|low.?beam|high.?beam|\\bfar\\b/.test(names)) return 'far';
         return '';
     }
 
@@ -116,11 +123,8 @@
                 const result = material.clone();
                 result.userData = Object.assign({}, material.userData || {});
                 const role = materialRole(object, result, config);
-                if (role === 'paint') result.userData.sehirGLBRole = 'paint';
-                if (role === 'glass') {
-                    result.userData.sehirGLBRole = 'glass';
-                    result.userData.asilCam = 'ozel';
-                }
+                if (role) result.userData.sehirGLBRole = role;
+                if (role === 'glass') result.userData.asilCam = 'ozel';
                 return result;
             };
             object.material = Array.isArray(object.material)
@@ -168,8 +172,10 @@
 
     function install(state, bodyGroup) {
         if (!bodyGroup || !state.template) return;
+        // Önce yeni örneği üret; klonlama başarısızsa mevcut model silinmesin.
+        const replacement = cloneForUse(state.template, VEHICLE_MODELS[state.id]);
         while (bodyGroup.children.length) bodyGroup.remove(bodyGroup.children[0]);
-        bodyGroup.add(cloneForUse(state.template, VEHICLE_MODELS[state.id]));
+        bodyGroup.add(replacement);
         bodyGroup.userData.sehirGLBLoaded = true;
         bodyGroup.userData.sehirGLBId = state.id;
         const callback = bodyGroup.userData.ssGLBOnReady;
@@ -181,19 +187,22 @@
 
     function startLoad(state, options) {
         const config = VEHICLE_MODELS[state.id];
-        if (!config || !config.url || state.status === 'loading' || state.status === 'ready') return Promise.resolve(null);
+        if (!config || !config.url) return Promise.resolve(null);
         state.status = 'loading';
-        state.options = options || {};
+        state.options = options || state.options || {};
         state.error = null;
 
-        state.promise = (async () => {
+        return (async () => {
             const Loader = await getLoaderClass();
             const loader = new Loader();
             if (typeof loader.setCrossOrigin === 'function') loader.setCrossOrigin('anonymous');
             const gltf = await new Promise((resolve, reject) => loader.load(config.url, resolve, undefined, reject));
             state.template = prepareTemplate(gltf, state.id, config, state.options);
             state.status = 'ready';
-            for (const instance of Array.from(state.instances)) install(state, instance);
+            for (const instance of Array.from(state.instances)) {
+                try { install(state, instance); }
+                catch (error) { console.warn('[Şehir Sürüşü] GLB örneği kurulamadı:', error); }
+            }
             state.instances.clear();
             emit('sehir-glb-ready', { id: state.id });
             return state.template;
@@ -204,6 +213,33 @@
             emit('sehir-glb-error', { id: state.id, message: state.error });
             return null;
         });
+    }
+
+    function processLoadQueue() {
+        while (activeLoads < MAX_CONCURRENT_LOADS && loadQueue.length) {
+            const state = loadQueue.shift();
+            if (!state || state.status !== 'queued') continue;
+            activeLoads++;
+            startLoad(state, state.options).then(result => {
+                if (typeof state.resolveQueued === 'function') state.resolveQueued(result);
+            }).finally(() => {
+                state.resolveQueued = null;
+                activeLoads = Math.max(0, activeLoads - 1);
+                processLoadQueue();
+            });
+        }
+    }
+
+    function enqueueLoad(state, options) {
+        if (state.status === 'ready') return Promise.resolve(state.template);
+        if (state.status === 'loading' || state.status === 'queued') return state.promise;
+        if (state.status === 'error') return Promise.resolve(null);
+
+        state.options = options || state.options || {};
+        state.status = 'queued';
+        state.promise = new Promise(resolve => { state.resolveQueued = resolve; });
+        loadQueue.push(state);
+        processLoadQueue();
         return state.promise;
     }
 
@@ -215,13 +251,26 @@
             install(state, bodyGroup);
             return true;
         }
+        if (state.status === 'error') return false;
         state.instances.add(bodyGroup);
-        if (state.status !== 'loading') startLoad(state, options || {});
+        enqueueLoad(state, options || {});
         return true;
     }
 
     function release(bodyGroup) {
         if (bodyGroup) states.forEach(state => state.instances.delete(bodyGroup));
+    }
+
+    function applyMaterialRole(bodyGroup, role, material) {
+        if (!bodyGroup || !role || !material) return;
+        bodyGroup.traverse(object => {
+            if (!object.isMesh) return;
+            const replace = current => current && current.userData && current.userData.sehirGLBRole === role
+                ? material : current;
+            object.material = Array.isArray(object.material)
+                ? object.material.map(replace)
+                : replace(object.material);
+        });
     }
 
     function applyPaint(bodyGroup, color) {
@@ -250,13 +299,13 @@
         const config = VEHICLE_MODELS[id];
         if (!config || !config.url) return Promise.resolve(null);
         const state = stateFor(id);
-        if (state.status === 'loading') return state.promise;
+        if (state.status === 'loading' || state.status === 'queued') return state.promise;
         state.status = 'idle';
         state.promise = null;
         state.template = null;
         state.error = null;
-        return startLoad(state, state.options);
+        return enqueueLoad(state, state.options);
     }
 
-    global.SehirGLB = { manifest: VEHICLE_MODELS, useBody, applyPaint, release, getStatus, retry };
+    global.SehirGLB = { manifest: VEHICLE_MODELS, useBody, applyPaint, applyMaterialRole, release, getStatus, retry };
 })(window);
