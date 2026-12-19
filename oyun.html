@@ -153,6 +153,92 @@
             return onbellek.get(url);
         }
 
+        // Tyres_Geo tek mesh olsa bile köşe noktalarını dört uzaysal kümeye ayır.
+        // Sıralama: ön-sol, ön-sağ, arka-sol, arka-sağ (+Z aracın önüdür).
+        function glbTekerleriniCikar(model, hedef) {
+            const kok = model.getObjectByName('Tyres_Geo');
+            if (!kok) return null;
+            let mesh = null;
+            kok.traverse(n => { if (!mesh && n.isMesh && n.geometry && n.geometry.attributes.position) mesh = n; });
+            if (!mesh) return null;
+
+            model.updateMatrixWorld(true);
+            hedef.updateMatrixWorld(true);
+            const tersHedef = new THREE.Matrix4().getInverse(hedef.matrixWorld);
+            const attr = mesh.geometry.attributes.position;
+            const noktalar = [];
+            const min = [Infinity, Infinity, Infinity];
+            const max = [-Infinity, -Infinity, -Infinity];
+            const nokta = new THREE.Vector3();
+            for (let i = 0; i < attr.count; i++) {
+                nokta.set(attr.getX(i), attr.getY(i), attr.getZ(i));
+                nokta.applyMatrix4(mesh.matrixWorld).applyMatrix4(tersHedef);
+                const p = [nokta.x, nokta.y, nokta.z];
+                noktalar.push(p);
+                for (let a = 0; a < 3; a++) {
+                    min[a] = Math.min(min[a], p[a]);
+                    max[a] = Math.max(max[a], p[a]);
+                }
+            }
+            if (noktalar.length < 80) return null;
+
+            const genislik = max[0] - min[0], uzunluk = max[2] - min[2];
+            let merkezler = [
+                [min[0] + genislik * 0.2, min[2] + uzunluk * 0.2],
+                [min[0] + genislik * 0.2, max[2] - uzunluk * 0.2],
+                [max[0] - genislik * 0.2, min[2] + uzunluk * 0.2],
+                [max[0] - genislik * 0.2, max[2] - uzunluk * 0.2]
+            ];
+            const etiketler = new Uint8Array(noktalar.length);
+            for (let tur = 0; tur < 18; tur++) {
+                const toplam = merkezler.map(() => [0, 0, 0]);
+                const sayi = merkezler.map(() => 0);
+                for (let i = 0; i < noktalar.length; i++) {
+                    const p = noktalar[i];
+                    let enIyi = 0, enYakin = Infinity;
+                    for (let k = 0; k < 4; k++) {
+                        const dx = p[0] - merkezler[k][0], dz = p[2] - merkezler[k][1];
+                        const d = dx * dx + dz * dz;
+                        if (d < enYakin) { enYakin = d; enIyi = k; }
+                    }
+                    etiketler[i] = enIyi;
+                    toplam[enIyi][0] += p[0]; toplam[enIyi][1] += p[1]; toplam[enIyi][2] += p[2];
+                    sayi[enIyi]++;
+                }
+                merkezler = merkezler.map((m, k) => sayi[k] ? [toplam[k][0] / sayi[k], toplam[k][2] / sayi[k]] : m);
+            }
+
+            const kutular = Array.from({ length: 4 }, () => ({
+                min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity], count: 0
+            }));
+            for (let i = 0; i < noktalar.length; i++) {
+                const kutu = kutular[etiketler[i]], p = noktalar[i];
+                kutu.count++;
+                for (let a = 0; a < 3; a++) {
+                    kutu.min[a] = Math.min(kutu.min[a], p[a]);
+                    kutu.max[a] = Math.max(kutu.max[a], p[a]);
+                }
+            }
+            const ortaX = (min[0] + max[0]) * 0.5, ortaZ = (min[2] + max[2]) * 0.5;
+            const sonuc = kutular.map(k => {
+                if (k.count < 20) return null;
+                const sx = k.max[0] - k.min[0], sy = k.max[1] - k.min[1], sz = k.max[2] - k.min[2];
+                const radius = Math.max(sy, sz) * 0.5;
+                return {
+                    x: (k.min[0] + k.max[0]) * 0.5,
+                    y: k.min[1] + radius,
+                    z: (k.min[2] + k.max[2]) * 0.5,
+                    radius,
+                    width: sx,
+                    bottom: k.min[1]
+                };
+            });
+            if (sonuc.some(w => !w || !Number.isFinite(w.radius) || w.radius < 0.08 || w.width < 0.08)) return null;
+            const bul = (on, sol) => sonuc.find(w => (w.z > ortaZ) === on && (w.x < ortaX) === sol);
+            const sirali = [bul(true, true), bul(true, false), bul(false, true), bul(false, false)];
+            return sirali.every(Boolean) ? sirali : null;
+        }
+
         function ekle(hedef, url, kimlik) {
             if (!hedef || !url) return Promise.resolve(null);
             hedef.userData.glibModeller = hedef.userData.glibModeller || Object.create(null);
@@ -265,6 +351,12 @@
                     });
                 });
                 hedef.add(model);
+                hedef.updateMatrixWorld(true);
+                const glbTekerler = String(anahtar).startsWith('oyuncu:') ? glbTekerleriniCikar(model, hedef) : null;
+                if (glbTekerler) {
+                    model.userData.glbTekerler = glbTekerler;
+                    hedef.userData.glbTekerler = glbTekerler;
+                }
                 // Model geldikten sonra yalnızca oyuncu gövdesinin prosedürel yedeğini gizle.
                 if (String(anahtar).startsWith('oyuncu:')) {
                     hedef.children.forEach(c => {
@@ -5198,10 +5290,25 @@ const OzelArabalar = (() => {
         const nitroDolum = () => 1 + kayit.seviyeler.nitro * 0.25;
         const hasarCarpani = () => araba().hasar * (1 - kayit.seviyeler.zirh * 0.11);
 
+        function glbGovdeRengiUygula(govde, no = kayit.renk) {
+            if (!govde || !RENKLER[no]) return;
+            const renk = new THREE.Color(RENKLER[no].renk);
+            govde.traverse(n => {
+                if (!n.isMesh) return;
+                const malzemeler = Array.isArray(n.material) ? n.material : [n.material];
+                malzemeler.forEach(mat => {
+                    if (mat && mat.name === 'Body_Shd') {
+                        mat.color.copy(renk);
+                        mat.needsUpdate = true;
+                    }
+                });
+            });
+        }
         function renkUygula(no = kayit.renk) {
             boyaMat.color.setHex(RENKLER[no].renk);
             // Açık renkli boyada şeritler koyu, diğerlerinde beyaz
             arabaMalzemeleri.boya2.color.setHex(RENKLER[no].ad === 'Beyaz' ? 0x15171b : 0xe8eaec);
+            if (ozelAraba) glbGovdeRengiUygula(ozelAraba.govde, no);
         }
         function arabaSec(i) {
             if (!ARABALAR[i]) return false;
@@ -5334,26 +5441,36 @@ const OzelArabalar = (() => {
             return grup;
         }
 
+        // Teker modeli +X aksına göre üretilir. GLB lastiğinin gerçek çap/genişlik oranına uydur.
+        function tekerModeliniOlceklendir(grup, hedefYaricap, hedefGenislik) {
+            if (!grup) return null;
+            const kutu = new THREE.Box3();
+            const gecici = new THREE.Box3();
+            grup.children.forEach(m => {
+                if (!m.isMesh || !m.geometry) return;
+                if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+                m.updateMatrix();
+                gecici.copy(m.geometry.boundingBox).applyMatrix4(m.matrix);
+                kutu.union(gecici);
+            });
+            if (kutu.isEmpty()) return null;
+            const boyut = new THREE.Vector3();
+            kutu.getSize(boyut);
+            const tabanYaricap = Math.max(boyut.y, boyut.z) * 0.5;
+            if (boyut.x < 0.001 || tabanYaricap < 0.001) return null;
+            const olcek = {
+                x: hedefGenislik / boyut.x,
+                y: hedefYaricap / tabanYaricap,
+                z: hedefYaricap / tabanYaricap
+            };
+            grup.scale.set(olcek.x, olcek.y, olcek.z);
+            return olcek;
+        }
+
         // Bir arabanın gövdesini ve dört tekerleğini kurar
         function arabaKur(i) {
             const veri = OzelArabalar.uret(ARABALAR[i].id);
             const govde = modelGrubu(veri.govde);
-            const glbYolu = window.GLB_ARAC_DOSYALARI.oyuncu[ARABALAR[i].id] || window.GLB_ARAC_DOSYALARI.oyuncu.varsayilan;
-            if (glbYolu) {
-                const glbYukleme = window.GLBAracSistemi.ekle(govde, glbYolu, 'oyuncu:' + ARABALAR[i].id);
-                Promise.resolve(glbYukleme).then(model => {
-                    if (!model) return;
-                    const hitbox = model.userData.aracHitbox || govde.userData.glbHitbox;
-                    const bounds = model.userData.aracBounds || govde.userData.glbBounds;
-                    if (hitbox) {
-                        govde.userData.glbHitbox = hitbox;
-                        ortakGlbHitbox = hitbox;
-                    }
-                    if (bounds) govde.userData.glbBounds = bounds;
-                    // Model sonradan geldiği için kaput/spoyler eklentilerini GLB yüzeyine yeniden oturt.
-                    if (ozelAraba && ozelAraba.govde === govde) oyuncuGorunumu();
-                }).catch(hata => console.warn('[GLB araç] Fizik sınırı alınamadı:', hata));
-            }
             const tekerlekler = veri.tekerler.map(([x, z], k) => {
                 const r = k < 2 ? veri.rOn : veri.rArka;
                 const model = k < 2 ? veri.tekerOn : veri.tekerArka;
@@ -5365,13 +5482,72 @@ const OzelArabalar = (() => {
                 if (x < 0) teker.rotation.y = kaliper.rotation.y = Math.PI;
                 donen.add(teker);
                 pivot.add(donen, kaliper);
-                return { pivot, donen, x, z };
+                return { pivot, donen, teker, kaliper, x, z };
             });
+
+            const glbYolu = window.GLB_ARAC_DOSYALARI.oyuncu[ARABALAR[i].id] || window.GLB_ARAC_DOSYALARI.oyuncu.varsayilan;
+            if (glbYolu) {
+                const glbYukleme = window.GLBAracSistemi.ekle(govde, glbYolu, 'oyuncu:' + ARABALAR[i].id);
+                Promise.resolve(glbYukleme).then(model => {
+                    if (!model) return;
+                    const hitbox = model.userData.aracHitbox || govde.userData.glbHitbox;
+                    const bounds = model.userData.aracBounds || govde.userData.glbBounds;
+                    const wheelSpecs = model.userData.glbTekerler || govde.userData.glbTekerler;
+                    if (hitbox) {
+                        govde.userData.glbHitbox = hitbox;
+                        ortakGlbHitbox = hitbox;
+                    }
+                    if (bounds) govde.userData.glbBounds = bounds;
+
+                    if (wheelSpecs && wheelSpecs.length === 4) {
+                        ortakGlbTekerSpecs = wheelSpecs;
+                        tekerlekler.forEach((t, k) => {
+                            const w = wheelSpecs[k];
+                            t.x = w.x; t.z = w.z;
+                            t.pivot.position.set(w.x, w.y, w.z);
+                            t.pivot.userData.glbTeker = w;
+                            t.donen.userData.r = w.radius;
+                            t.donen.userData.gen = w.width;
+                            const olcek = tekerModeliniOlceklendir(t.teker, w.radius, w.width);
+                            if (olcek) t.kaliper.scale.set(olcek.x, olcek.y, olcek.z);
+                            const disYuz = w.x < 0 ? Math.PI : 0;
+                            t.teker.rotation.y = disYuz;
+                            t.kaliper.rotation.y = disYuz;
+                        });
+                    }
+
+                    glbGovdeRengiUygula(govde, kayit.renk);
+                    if (ozelAraba && ozelAraba.govde === govde) {
+                        tekerler.splice(0, tekerler.length, ...tekerlekler.map(t => t.donen));
+                        onPivotlar.splice(0, onPivotlar.length, ...tekerlekler.filter(t => t.z > 0).map(t => t.pivot));
+                        tekerOfsetler.splice(0, tekerOfsetler.length, ...tekerlekler.map(t => [t.x, t.z]));
+                        if (bounds) oyuncuGolgesi.scale.set(bounds.width / 2.5, bounds.length / 5.4, 1);
+                        if (bounds) {
+                            const arkaZ = bounds.minZ + bounds.length * 0.045;
+                            const egzozY = Math.max(0.08, bounds.minY + bounds.height * 0.14);
+                            const egzozX = bounds.width * 0.23;
+                            alevler.forEach((a, k) => a.position.set(k === 0 ? -egzozX : egzozX, egzozY, arkaZ - 0.08));
+                        }
+                        oyuncuGorunumu();
+                        oyuncuAyari();
+                    }
+                    if (typeof vitrin !== 'undefined' && vitrin && vitrin.parcalar && vitrin.parcalar.govde === govde) {
+                        gorunumUygula(govde, vitrin.parcalar.kasaG, vitrin.grup, tekerlekler, i, kayit.gorunum[i], boyaMat);
+                        ayarUygula(tekerlekler, vitrin.parcalar.kasaG, kayit.ayar[i], 0);
+                        glbGovdeRengiUygula(govde, kayit.renk);
+                        if (bounds) {
+                            const golge = vitrin.grup.children.find(c => c.userData.golgesiz);
+                            if (golge) golge.scale.set(bounds.width / 2.9, bounds.length / 5.6, 1);
+                        }
+                    }
+                }).catch(hata => console.warn('[GLB araç] Fizik/teker ölçüsü alınamadı:', hata));
+            }
             return { veri, govde, tekerlekler };
         }
 
         let ozelAraba = null;
         let ortakGlbHitbox = null;
+        let ortakGlbTekerSpecs = null;
         let icKameraYeri = [1.38, 0.15];
         let kameraYukseltme = 0;
 
@@ -5589,11 +5765,13 @@ const OzelArabalar = (() => {
                 donen.children.forEach(c => { c.visible = true; });
                 if (!jant && !jantRenk) continue;
                 const r = donen.userData.r;
-                // Sadece renk seçildiyse bile aynı parçalar boyanabilsin diye orijinal yerine yıldız jant takılır
+                const gen = donen.userData.gen || (r > 0.45 ? 0.36 : 0.27);
+                // Jant geometrisi GLB lastiğinin gerçek çap ve aks genişliğine göre üretilir.
                 const no = jant || 1;
-                const model = bellekten(jantModelleri, no + '_' + r, () => ArabaModelleri.tekerYap(Object.assign(
-                    { r, gen: r > 0.45 ? 0.36 : 0.27, jantOran: 0.72, jantMat: 'jant', dudakMat: 'krom' }, GORUNUM.jant.secenekler[no].t)));
+                const model = bellekten(jantModelleri, no + '_' + r + '_' + gen, () => ArabaModelleri.tekerYap(Object.assign(
+                    { r, gen, jantOran: 0.72, jantMat: 'jant', dudakMat: 'krom' }, GORUNUM.jant.secenekler[no].t)));
                 const teker = modelGrubu(model.teker);
+                tekerModeliniOlceklendir(teker, r, gen);
                 if (jantRenk) {
                     const boyasi = bellekten(jantBoyalari, jantRenk, () => gercekRenk(yansiyanMalz(GORUNUM.jantRenk.secenekler[jantRenk].renk, 0.75, 0.3)));
                     teker.children.forEach(m => {
@@ -5620,8 +5798,9 @@ const OzelArabalar = (() => {
                     map: neonDoku, color: GORUNUM.neon.secenekler[neon].renk, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
                 })));
                 p.rotation.x = -Math.PI / 2;
-                p.position.y = 0.06;
-                p.scale.set(3.6, 6.2, 1);
+                const bounds = govde.userData.glbBounds;
+                p.position.y = bounds ? Math.max(0.045, bounds.minY + 0.045) : 0.06;
+                p.scale.set(bounds ? bounds.width * 1.04 : 3.6, bounds ? bounds.length * 0.96 : 6.2, 1);
                 ekle(kok, p);
             }
         }
@@ -5947,7 +6126,13 @@ const OzelArabalar = (() => {
             }
             sahne.add(vitrin.grup);   // araba hangi sahne açıksa oraya taşınır
             gorunumUygula(vitrin.parcalar.govde, vitrin.parcalar.kasaG, vitrin.grup, vitrin.parcalar.tekerListesi, i, gorunum, boyaMat);
+            glbGovdeRengiUygula(vitrin.parcalar.govde, kayit.renk);
             ayarUygula(vitrin.parcalar.tekerListesi, vitrin.parcalar.kasaG, kayit.ayar[i], 0);
+            const vitrinBounds = vitrin.parcalar.govde.userData.glbBounds;
+            if (vitrinBounds) {
+                const golge = vitrin.grup.children.find(c => c.userData.golgesiz);
+                if (golge) golge.scale.set(vitrinBounds.width / 2.9, vitrinBounds.length / 5.6, 1);
+            }
         }
         // Araba seçme ekranının karanlık stüdyosu
         const studyoSahne = new THREE.Scene();
@@ -5993,19 +6178,23 @@ const OzelArabalar = (() => {
             hedef.texture.encoding = renderer.outputEncoding;
             const grup = new THREE.Group();
             let jantGorunumu = null;
+            let arabaParcalari = null, kasaG = null;
 
             if (bakis === 'jant') {
                 // Jant kartında eski araç kasasını hiç oluşturma; yalnızca seçilen jantın kendisini çiz.
-                const veri = OzelArabalar.uret(ARABALAR[i].id);
                 const secimler = gorunumTemizle(gorunum);
                 const jantNo = secimler[0] || 1;
                 const jantRenkNo = secimler[1];
-                const r = veri.rOn;
+                // GLB lastiğinin ölçüleri henüz yüklenmediyse aynı dosyadan ölçülen gerçek Dodge değerleri.
+                const onTeker = ortakGlbTekerSpecs && ortakGlbTekerSpecs[0];
+                const r = onTeker ? onTeker.radius : 0.325;
+                const gen = onTeker ? onTeker.width : 0.294;
                 const tekerModeli = ArabaModelleri.tekerYap(Object.assign(
-                    { r, gen: r > 0.45 ? 0.36 : 0.27, jantOran: 0.72, jantMat: 'jant', dudakMat: 'krom' },
+                    { r, gen, jantOran: 0.72, jantMat: 'jant', dudakMat: 'krom' },
                     GORUNUM.jant.secenekler[jantNo].t
                 ));
                 jantGorunumu = modelGrubu(tekerModeli.teker);
+                tekerModeliniOlceklendir(jantGorunumu, r, gen);
                 // Lastik, fren diski ve kaliper önizlemede gösterilmez; yalnızca jant parçaları kalır.
                 jantGorunumu.children.forEach(m => {
                     m.visible = ['jant', 'jantKoyu', 'krom', 'koyu'].includes(m.name);
@@ -6018,11 +6207,16 @@ const OzelArabalar = (() => {
                         if (['jant', 'jantKoyu', 'krom'].includes(m.name)) m.material = boyasi;
                     });
                 }
-                jantGorunumu.scale.setScalar(2.8);
+                const jantOnizlemeOlcegi = 2.8;
+                const jantMerkezY = r * jantOnizlemeOlcegi + 0.08;
+                jantGorunumu.scale.multiplyScalar(jantOnizlemeOlcegi);
+                jantGorunumu.position.y = jantMerkezY;
+                grup.userData.jantMerkezY = jantMerkezY;
                 grup.add(jantGorunumu);
             } else {
-                const kasaG = new THREE.Group();
+                kasaG = new THREE.Group();
                 const { govde, tekerlekler } = arabaKur(i);
+                arabaParcalari = { govde, tekerlekler };
                 kasaG.add(govde);
                 grup.add(kasaG, ...tekerlekler.map(t => t.pivot));
                 renkUygula(renk);
@@ -6043,27 +6237,56 @@ const OzelArabalar = (() => {
             const kamera = new THREE.PerspectiveCamera(24, en / boy, 0.1, 100);
             if (bakis === 'jant') {
                 // Teker aksı X yönünde; kamerayı doğrudan jantın dış yüzüne yerleştir.
-                kamera.position.set(5.5, 1.25, 0.15);
+                const merkezY = grup.userData.jantMerkezY || 1;
+                kamera.position.set(5.5, merkezY + 1.05, 0.15);
+                hedefNokta.y = merkezY;
                 kamera.lookAt(hedefNokta);
             } else {
                 kamera.position.set(hedefNokta.x, yuk, hedefNokta.z + uzak);
                 kamera.lookAt(hedefNokta);
             }
-            renderer.setRenderTarget(hedef);
-            renderer.render(studyoSahne, kamera);
-            const piksel = new Uint8Array(en * boy * 4);
-            renderer.readRenderTargetPixels(hedef, 0, 0, en, boy, piksel);
-            renderer.setRenderTarget(null);
-            studyoSahne.remove(grup);
-            eskiler.forEach(c => { c.visible = true; });
-            hedef.dispose();
-            const tuval = document.createElement('canvas');
-            tuval.width = en; tuval.height = boy;
-            const g = tuval.getContext('2d'), veri = g.createImageData(en, boy);
-            for (let y = 0; y < boy; y++) veri.data.set(piksel.subarray((boy - 1 - y) * en * 4, (boy - y) * en * 4), y * en * 4);
-            g.putImageData(veri, 0, 0);
-            const adres = tuval.toDataURL('image/jpeg', 0.9);
+            const onizlemeCiz = () => {
+                eskiler.forEach(c => { c.visible = false; });
+                studyoSahne.add(grup);
+                renderer.setRenderTarget(hedef);
+                renderer.render(studyoSahne, kamera);
+                const piksel = new Uint8Array(en * boy * 4);
+                renderer.readRenderTargetPixels(hedef, 0, 0, en, boy, piksel);
+                renderer.setRenderTarget(null);
+                studyoSahne.remove(grup);
+                eskiler.forEach(c => { c.visible = true; });
+                const tuval = document.createElement('canvas');
+                tuval.width = en; tuval.height = boy;
+                const g = tuval.getContext('2d'), veri = g.createImageData(en, boy);
+                for (let y = 0; y < boy; y++) veri.data.set(piksel.subarray((boy - 1 - y) * en * 4, (boy - y) * en * 4), y * en * 4);
+                g.putImageData(veri, 0, 0);
+                return tuval.toDataURL('image/jpeg', 0.9);
+            };
+            const adres = onizlemeCiz();
             kucukResimler.set(anahtar, adres);
+            if (bakis !== 'jant') {
+                const { govde, tekerlekler } = arabaParcalari;
+                const glbSozu = govde.userData.glibModeller && govde.userData.glibModeller['oyuncu:' + ARABALAR[i].id];
+                if (glbSozu && typeof glbSozu.then === 'function') {
+                    Promise.resolve(glbSozu).then(model => {
+                        if (!model) return;
+                        glbGovdeRengiUygula(govde, renk);
+                        gorunumUygula(govde, kasaG, grup, tekerlekler, i, gorunum, boyaMat);
+                        ayarUygula(tekerlekler, kasaG, kayit.ayar[i], 0);
+                        if (govde.userData.glbBounds) {
+                            const b = govde.userData.glbBounds;
+                            const golge = grup.children.find(c => c.userData.golgesiz);
+                            if (golge) golge.scale.set(b.width / 2.9, b.length / 5.6, 1);
+                        }
+                        const yeniAdres = onizlemeCiz();
+                        kucukResimler.set(anahtar, yeniAdres);
+                        document.querySelectorAll('img').forEach(img => {
+                            if (img.getAttribute('src') === adres || img.src === adres) img.src = yeniAdres;
+                        });
+                    }).catch(hata => console.warn('[GLB önizleme] Model görüntüsü yenilenemedi:', hata))
+                      .finally(() => hedef.dispose());
+                } else hedef.dispose();
+            } else hedef.dispose();
             return adres;
         }
         function vitrinKapat() { vitrin.aktif = false; renkUygula(); }
@@ -9605,7 +9828,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 26;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 27;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {
