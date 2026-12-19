@@ -5321,14 +5321,20 @@ const OzelArabalar = (() => {
             // Cam filmi
             govde.traverse(m => {
                 if (!m.isMesh) return;
-                let asil = m.material.userData.asilCam;
-                if (!asil) asil = m.material === camMat ? 'sedan' : (m.material === arabaMalzemeleri.cam ? 'ozel' : null);
-                if (!asil) return;
-                m.material = !cam ? (asil === 'sedan' ? camMat : arabaMalzemeleri.cam) : bellekten(camFilmleri, asil + cam, () => {
-                    const s = GORUNUM.cam.secenekler[cam], yeni = yansiyanMalz(s.renk, s.metal, 0.06);
-                    yeni.userData.asilCam = asil;
-                    return yeni;
-                });
+                const tekCamMateryali = materyal => {
+                    if (!materyal) return materyal;
+                    let asil = materyal.userData && materyal.userData.asilCam;
+                    if (!asil) asil = materyal === camMat ? 'sedan' : (materyal === arabaMalzemeleri.cam ? 'ozel' : null);
+                    if (!asil) return materyal;
+                    return !cam ? (asil === 'sedan' ? camMat : arabaMalzemeleri.cam) : bellekten(camFilmleri, asil + cam, () => {
+                        const secim = GORUNUM.cam.secenekler[cam], yeni = yansiyanMalz(secim.renk, secim.metal, 0.06);
+                        yeni.userData.asilCam = asil;
+                        return yeni;
+                    });
+                };
+                m.material = Array.isArray(m.material)
+                    ? m.material.map(tekCamMateryali)
+                    : tekCamMateryali(m.material);
             });
 
             // Jantlar
@@ -9903,7 +9909,9 @@ const Gorevler = (() => {
     }
 
     function modelKur(o, a, r, g) {
-        // Eski modeli kaldır
+        // Eski modeli kaldır; henüz yüklenmekte olan eski GLB örneğini de listeden çıkar.
+        if (o.glbGovdeRef && window.SehirGLB) window.SehirGLB.release(o.glbGovdeRef);
+        o.glbGovdeRef = null;
         while (o.govdeKap.children.length) o.govdeKap.remove(o.govdeKap.children[0]);
         if (o.boya) { o.boya.dispose(); o.boya2.dispose(); }
         o.a = a; o.r = r; o.g = gorunumTemizle(g);
@@ -9914,6 +9922,7 @@ const Gorevler = (() => {
 
         const k = arabaKur(a);
         const govde = k.govde, tekerler = k.tekerlekler, egzoz = k.veri.egzoz, golge = k.veri.golge;
+        o.glbGovdeRef = govde;
         const degistir = m => {
             if (!m.isMesh) return;
             if (m.material === boyaMat) m.material = o.boya;
@@ -9923,6 +9932,10 @@ const Gorevler = (() => {
         govde.traverse(degistir);
         o.govdeKap.add(govde);
         gorunumUygula(govde, o.govdeKap, o.govdeKap, tekerler, a, o.g, o.boya);
+        govde.userData.ssGLBOnReady = () => {
+            if (o.glbGovdeRef !== govde) return;
+            gorunumUygula(govde, o.govdeKap, o.govdeKap, tekerler, a, o.g, o.boya);
+        };
         o.tekerler = tekerler.map(t => t.donen);
         o.onPivotlar = tekerler.filter(t => t.z > 0).map(t => t.pivot);
         tekerler.forEach(t => { t.pivot.traverse(degistir); o.govdeKap.add(t.pivot); });
@@ -9975,6 +9988,7 @@ const Gorevler = (() => {
     function oyuncuSil(id) {
         const o = oyuncular.get(id);
         if (!o) return null;
+        if (o.glbGovdeRef && window.SehirGLB) window.SehirGLB.release(o.glbGovdeRef);
         scene.remove(o.grup);
         polisHayaletiSil(id);
         o.boya.dispose(); o.boya2.dispose(); o.stopMat.dispose();
