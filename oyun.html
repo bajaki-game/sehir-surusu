@@ -179,11 +179,67 @@
                     model.position.z -= merkez.z;
                     model.position.y -= olcekliKutu.min.y;
                 }
+                const oyuncuModeli = String(anahtar).startsWith('oyuncu:');
                 model.traverse(n => {
-                    if (n.isMesh) {
-                        n.castShadow = true;
-                        n.receiveShadow = true;
-                    }
+                    // GLB dosyasındaki dört lastik tek mesh grubunda birleştirilmiş.
+                    // Oyuncu aracında bunları gizleyip oyunun bağımsız tekerleklerini kullan.
+                    if (oyuncuModeli && n.name === 'Tyres_Geo') n.visible = false;
+                    if (!n.isMesh) return;
+                    n.castShadow = true;
+                    n.receiveShadow = true;
+
+                    const malzemeler = Array.isArray(n.material) ? n.material : [n.material];
+                    malzemeler.forEach(mat => {
+                        if (!mat) return;
+                        // Sketchfab dışa aktarımındaki BLEND ayarı gövdeyi yarı saydam gösteriyordu.
+                        mat.transparent = false;
+                        mat.opacity = 1;
+                        mat.depthWrite = true;
+                        if (mat.emissive) mat.emissive.setHex(0x000000);
+                        if (typeof mat.emissiveIntensity === 'number') mat.emissiveIntensity = 0;
+
+                        // Kaynak modelin gövde dokusu fosforlu yeşil. Yeşil boya piksellerini
+                        // gri-gümüşe çevir; cam, far ve diğer detayların renklerini koru.
+                        if (oyuncuModeli && mat.name === 'Body_Shd' && mat.map && mat.map.image) {
+                            try {
+                                const kaynak = mat.map;
+                                const resim = kaynak.image;
+                                const w = resim.width || resim.videoWidth;
+                                const h = resim.height || resim.videoHeight;
+                                if (w > 0 && h > 0) {
+                                    const kanvas = document.createElement('canvas');
+                                    kanvas.width = w;
+                                    kanvas.height = h;
+                                    const ctx = kanvas.getContext('2d', { willReadFrequently: true });
+                                    if (ctx) {
+                                        ctx.drawImage(resim, 0, 0, w, h);
+                                        const piksel = ctx.getImageData(0, 0, w, h);
+                                        const d = piksel.data;
+                                        for (let q = 0; q < d.length; q += 4) {
+                                            const r = d[q], g = d[q + 1], b = d[q + 2];
+                                            if (g > 70 && g > r * 1.18 && g > b * 1.15) {
+                                                const y = Math.round(r * 0.2126 + g * 0.7152 + b * 0.0722);
+                                                d[q] = d[q + 1] = d[q + 2] = y;
+                                            }
+                                        }
+                                        ctx.putImageData(piksel, 0, 0);
+                                        const yeniDoku = new THREE.CanvasTexture(kanvas);
+                                        yeniDoku.flipY = kaynak.flipY;
+                                        yeniDoku.wrapS = kaynak.wrapS;
+                                        yeniDoku.wrapT = kaynak.wrapT;
+                                        yeniDoku.magFilter = kaynak.magFilter;
+                                        yeniDoku.minFilter = kaynak.minFilter;
+                                        yeniDoku.anisotropy = kaynak.anisotropy;
+                                        if (kaynak.encoding !== undefined) yeniDoku.encoding = kaynak.encoding;
+                                        mat.map = yeniDoku;
+                                    }
+                                }
+                            } catch (dokuHatasi) {
+                                console.warn('[GLB araç] Gövde dokusu nötrleştirilemedi:', dokuHatasi);
+                            }
+                        }
+                        mat.needsUpdate = true;
+                    });
                 });
                 hedef.add(model);
                 // Model geldikten sonra yalnızca oyuncu gövdesinin prosedürel yedeğini gizle.
@@ -5393,8 +5449,8 @@ const OzelArabalar = (() => {
             const [jant, jantRenk, spoyler, kaput, neon, cam] = gorunumTemizle(gorunum);
             for (const yer of [govdeYeri, kok]) yer.children.filter(c => c.userData.gorunumEki).forEach(c => yer.remove(c));
             const ekle = (yer, nesne) => { nesne.userData.gorunumEki = true; yer.add(nesne); };
-            // Eski kaput/jant/spoyler geometrileri GLB araçlarına taşınana kadar üretilmez.
-            if (window.GLB_ARAC_HAZIRLIK) return;
+            // GLB'nin birleşik Tyres_Geo parçası gizlenir; bağımsız oyun tekerlekleri
+            // kullanıldığı için jant ve jant rengi seçenekleri burada normal şekilde çalışır.
 
             // Cam filmi
             govde.traverse(m => {
