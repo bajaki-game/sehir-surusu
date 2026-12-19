@@ -27,3 +27,10 @@ Dosyalar geldiğinde bu klasöre yerleştirilip `oyun.html` içindeki `GLB_ARAC_
 Mevcut oyunda normal binek araçlar yaklaşık 4.7 birim uzunluk ve 1.9 birim genişlik düzeninde çalışır. Kesin ölçek ve tekerlek merkezleri, gönderilecek her model incelendikten sonra ayarlanacak.
 
 **Not:** Bu README bir model dosyası değildir. GLB modelleri eklenince gerçek sahne testi yapılacaktır.
+
+
+## Yükleyici uyumluluğu
+
+Oyun, `three.min.js` dosyasındaki gerçek `THREE.REVISION` değerini çalışma anında kontrol eder. Klasik global `GLTFLoader` yolu yalnızca r147 ve öncesinde vardır; r148 ve sonrasında Three.js yükleyicileri ES module olarak sunulur. Bu nedenle r148+ sürüm tespit edilirse eski yükleyici yüklenmeye zorlanmaz; modül tabanlı eşleştirme, oyunun Three.js sürümüne göre ayrıca hazırlanmalıdır.
+
+Gerçek kurulumdaki `three.min.js` sürümü bu depoda bağımsız dosya olarak bulunmadığından henüz tarayıcıda GLB yükleme testi yapılmış değildir.
