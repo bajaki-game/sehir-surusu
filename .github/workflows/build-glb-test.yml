@@ -1,0 +1,125 @@
+name: Build GLB test installer
+
+on:
+  push:
+    branches:
+      - glb-arac-donusturme
+    paths:
+      - oyun.html
+      - .github/workflows/build-glb-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-installer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test branch'i indir
+        uses: actions/checkout@v4
+
+      - name: Test kurulum ZIP'ini oluştur ve denetle
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import pathlib
+          import re
+          import shutil
+          import sys
+          import zipfile
+
+          source = pathlib.Path("Sehir_Surusu_Kurulum.zip")
+          game_html = pathlib.Path("oyun.html")
+          if not source.is_file() or not game_html.is_file():
+              raise SystemExit("HATA: Kaynak ZIP veya test dalındaki oyun.html bulunamadı.")
+
+          build = pathlib.Path("build_glb_test")
+          if build.exists():
+              shutil.rmtree(build)
+          build.mkdir()
+
+          with zipfile.ZipFile(source, "r") as z:
+              names = z.namelist()
+              main_path = next((n for n in names if n.endswith("/app/main.js")), None)
+              if not main_path:
+                  raise SystemExit("HATA: Kaynak ZIP içinde app/main.js yok.")
+              package_root = main_path.split("/app/main.js")[0]
+              required = [
+                  f"{package_root}/KURULUM.bat",
+                  f"{package_root}/app/main.js",
+                  f"{package_root}/app/oyun.html",
+                  f"{package_root}/app/three.min.js",
+                  f"{package_root}/app/guncelleyici.js",
+              ]
+              missing = [p for p in required if p not in names]
+              if missing:
+                  raise SystemExit("HATA: Paket dosyaları eksik: " + ", ".join(missing))
+              z.extractall(build)
+
+          package = build / package_root
+          app = package / "app"
+          three_text = (app / "three.min.js").read_text(encoding="utf-8", errors="replace")
+          match = re.search(r"REVISION\\s*=\\s*['\\\"]?(\\d+)", three_text)
+          if not match:
+              raise SystemExit("HATA: Paket içindeki THREE.REVISION bulunamadı; sürüm uyumu doğrulanamadı.")
+          revision = int(match.group(1))
+          if revision >= 148:
+              raise SystemExit(
+                  f"HATA: Paket Three.js r{revision} kullanıyor. Bu test dalındaki klasik GLTFLoader "
+                  "r147 ve öncesini destekliyor. Uyumsuz paket dağıtılmadı."
+              )
+
+          # Test HTML'sini sadece test paketinin içine koy; GitHub main ve kaynak ZIP değişmez.
+          shutil.copy2(game_html, app / "oyun.html")
+
+          updater = (app / "guncelleyici.js").read_text(encoding="utf-8", errors="replace")
+          main_js = (app / "main.js").read_text(encoding="utf-8", errors="replace")
+          local_version = app / "surum.json"
+          updater_info = "app/surum.json mevcut" if local_version.exists() else "app/surum.json yok"
+
+          # Derleme raporu: Electron giriş ve güncelleme akışını incelemeyi kolaylaştırır.
+          report = [
+              "GLB TEST PAKETİ DENETİMİ",
+              f"Three.js revision: r{revision}",
+              f"Yerel sürüm dosyası: {updater_info}",
+              f"guncelleyici.js boyutu: {len(updater)} karakter",
+              f"main.js boyutu: {len(main_js)} karakter",
+              f"Test oyun.html boyutu: {(app / 'oyun.html').stat().st_size} bayt",
+              "Paket içindeki oyun.html, glb-arac-donusturme dalından kopyalandı.",
+              "Orijinal Sehir_Surusu_Kurulum.zip ve main dalı değiştirilmedi.",
+          ]
+          (build / "DENETIM_RAPORU.txt").write_text("\\n".join(report) + "\\n", encoding="utf-8")
+
+          output = pathlib.Path("Sehir_Surusu_GLB_TEST_Kurulum.zip")
+          with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              for file in sorted(package.rglob("*")):
+                  if file.is_file():
+                      z.write(file, file.relative_to(build).as_posix())
+              z.write(build / "DENETIM_RAPORU.txt", "DENETIM_RAPORU.txt")
+
+          with zipfile.ZipFile(output, "r") as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit("HATA: ZIP bütünlük denetimi başarısız: " + bad)
+              final_names = z.namelist()
+              if not any(n.endswith("/app/oyun.html") for n in final_names):
+                  raise SystemExit("HATA: Test oyun.html son ZIP içinde yok.")
+
+          digest = hashlib.sha256(output.read_bytes()).hexdigest()
+          print("\\n".join(report))
+          print(f"ZIP boyutu: {output.stat().st_size} bayt")
+          print(f"SHA256: {digest}")
+          print("ZIP bütünlük testi: BAŞARILI")
+          PY
+
+      - name: Kurulum ZIP'ini çıktı olarak paylaş
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sehir-Surusu-GLB-Test-Kurulumu
+          path: |
+            Sehir_Surusu_GLB_TEST_Kurulum.zip
+            build_glb_test/DENETIM_RAPORU.txt
+          if-no-files-found: error
+          retention-days: 7
