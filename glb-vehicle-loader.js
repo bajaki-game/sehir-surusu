@@ -6,12 +6,12 @@
     'use strict';
 
     const VEHICLE_MODELS = {
-        baslangic: { url: '', rotationY: Math.PI, scale: null, autoFit: true, materials: { paint: [], glass: [] } },
-        kivilcim:  { url: '', rotationY: Math.PI, scale: null, autoFit: true, materials: { paint: [], glass: [] } },
-        boga:      { url: '', rotationY: Math.PI, scale: null, autoFit: true, materials: { paint: [], glass: [] } },
-        daghan:    { url: '', rotationY: Math.PI, scale: null, autoFit: true, materials: { paint: [], glass: [] } },
-        poyraz:    { url: '', rotationY: Math.PI, scale: null, autoFit: true, materials: { paint: [], glass: [] } },
-        kasirga:   { url: '', rotationY: Math.PI, scale: null, autoFit: true, materials: { paint: [], glass: [] } }
+        baslangic: { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
+        kivilcim:  { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
+        boga:      { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
+        daghan:    { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
+        poyraz:    { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
+        kasirga:   { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } }
     };
 
     const states = new Map();
@@ -100,7 +100,14 @@
 
     function cloneForUse(template, config) {
         const copy = template.clone(true);
+        const hiddenNames = new Set((config.hideNodes || []).map(name => String(name).toLowerCase()));
         copy.traverse(object => {
+            let ancestor = object, hidden = false;
+            while (ancestor) {
+                if (hiddenNames.has(String(ancestor.name || '').toLowerCase())) { hidden = true; break; }
+                ancestor = ancestor.parent;
+            }
+            if (hidden) { object.visible = false; return; }
             if (!object.isMesh) return;
             object.castShadow = true;
             object.receiveShadow = true;
