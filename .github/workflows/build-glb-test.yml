@@ -56,6 +56,7 @@ jobs:
               package_root = main_path.split("/app/main.js")[0]
               required = [
                   f"{package_root}/KURULUM.bat",
+                  f"{package_root}/OKU.txt",
                   f"{package_root}/app/main.js",
                   f"{package_root}/app/oyun.html",
                   f"{package_root}/app/three.min.js",
@@ -83,6 +84,37 @@ jobs:
           # Test HTML'sini yalnızca ayrı test paketine kopyala.
           shutil.copy2(game_html, app / "oyun.html")
 
+          # Kurulum dosyasını farklı klasör/kısayol kullanacak biçimde ayarla.
+          setup_path = package / "KURULUM.bat"
+          setup = setup_path.read_text(encoding="utf-8")
+          setup = setup.replace("\r\n", "\n")
+          old_target = 'set "HEDEF=%LOCALAPPDATA%\\SehirSurusu"'
+          new_target = 'set "HEDEF=%LOCALAPPDATA%\\SehirSurusu_GLBTes"'
+          if old_target not in setup:
+              raise SystemExit("HATA: Kurulumun normal oyun klasörü bulunamadı; ana kurulumu korumak için işlem durduruldu.")
+          setup = setup.replace(old_target, new_target)
+          old_shortcut = "Desktop')+'\\Sehir Surusu.lnk'"
+          new_shortcut = "Desktop')+'\\Sehir Surusu - GLB Test.lnk'"
+          if old_shortcut not in setup:
+              raise SystemExit("HATA: Normal masaüstü kısayolu satırı bulunamadı.")
+          setup = setup.replace(old_shortcut, new_shortcut)
+          setup = setup.replace('Sehir Surusu" kisayolu eklendi.', 'Sehir Surusu - GLB Test" kisayolu eklendi.')
+          setup_path.write_text(setup.replace("\n", "\r\n"), encoding="utf-8")
+
+          instructions = (
+              "SEHIR SURUSU - GLB TEST KURULUMU\n\n"
+              "1) Bu ZIP dosyasina sag tikla ve 'Tumunu ayikla' sec.\n"
+              "2) Acilan klasorde KURULUM.bat dosyasina cift tikla.\n"
+              "3) Kurulum Electron dosyasini internetten indirebilir.\n"
+              "4) Masaustunde 'Sehir Surusu - GLB Test' kisayolu olusur.\n\n"
+              "ONEMLI: Bu test kopyasi %LOCALAPPDATA%\\\\SehirSurusu_GLBTes klasorune kurulur. "
+              "Normal oyunun kurulu oldugu %LOCALAPPDATA%\\\\SehirSurusu klasorune ve "
+              "normal masaustu kisayoluna dokunmaz.\n\n"
+              "Bu surum GLB arac altyapisini denemek icindir. GLB model dosyalari henuz eklenmediyse "
+              "oyunda arac govdeleri gorunmeyebilir; modeller eklendiginde test surumune baglanacaktir.\n"
+          )
+          (package / "OKU.txt").write_text(instructions, encoding="utf-8")
+
           # Kurulum paketinin otomatik güncellemesi de yalnızca test dalını izlesin.
           updater_path = app / "guncelleyici.js"
           updater = updater_path.read_text(encoding="utf-8")
@@ -103,10 +135,10 @@ jobs:
               f"Three.js revision: r{revision}",
               f"Test oyun sürümü: {branch_version}",
               "Otomatik güncelleme kaynağı: glb-arac-donusturme test dalı",
+              "Kurulum hedefi: %LOCALAPPDATA%\\SehirSurusu_GLBTes",
+              "Masaüstü kısayolu: Sehir Surusu - GLB Test",
               f"Test oyun.html boyutu: {(app / 'oyun.html').stat().st_size} bayt",
-              "Oyunun HTML dosyası test dalından kopyalandı.",
-              "Yerel sürüm bilgisi test dalının surum.json dosyasıyla eşitlendi.",
-              "Orijinal Sehir_Surusu_Kurulum.zip ve main dalı değiştirilmedi.",
+              "Orijinal kurulum ZIP'i, normal kurulum klasörü ve main dalı değiştirilmedi.",
           ]
           (build / "DENETIM_RAPORU.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
 
@@ -125,11 +157,14 @@ jobs:
               if not any(n.endswith("/app/oyun.html") for n in final_names):
                   raise SystemExit("HATA: Test oyun.html son ZIP içinde yok.")
 
-          # Paket içindeki sürüm/yönlendirme ayarlarını yeniden doğrula.
+          # Son paketin kritik ayarlarını yeniden doğrula.
           final_updater = updater_path.read_text(encoding="utf-8")
           final_version = json.loads((app / "surum.json").read_text(encoding="utf-8"))["surum"]
+          final_setup = setup_path.read_text(encoding="utf-8")
           if test_url not in final_updater or int(final_version) != branch_version:
               raise SystemExit("HATA: Test paketi güncelleme ayarı veya sürüm bilgisi yanlış.")
+          if new_target not in final_setup or new_shortcut not in final_setup:
+              raise SystemExit("HATA: Test paketi normal oyunun kurulum yolunu ayırmıyor.")
 
           digest = hashlib.sha256(output.read_bytes()).hexdigest()
           print("\n".join(report))
