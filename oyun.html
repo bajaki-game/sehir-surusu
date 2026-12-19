@@ -161,6 +161,9 @@
             const istek = sahneYukle(url).then(kok => {
                 const model = kok.clone(true);
                 model.name = model.name || ('GLB_' + anahtar);
+                // Oyunun araç koordinatlarında ön taraf +Z yönüdür. Sketchfab GLB'si
+                // bunun tersine baktığı için yalnızca oyuncu modelini 180 derece çevir.
+                if (String(anahtar).startsWith('oyuncu:')) model.rotation.y += Math.PI;
                 // GLB'nin ölçeği ve orijini farklı olsa da binek araç boyutuna getir.
                 model.updateMatrixWorld(true);
                 const kutu = new THREE.Box3().setFromObject(model);
