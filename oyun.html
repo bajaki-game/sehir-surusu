@@ -5245,7 +5245,14 @@ const OzelArabalar = (() => {
             return (x, z) => {
                 isin.set(new THREE.Vector3(x, 6, z), asagi);
                 // Yalnızca boyalı saca oturt: tavan bagajı, fabrika kanadı gibi ekleri atla
-                const v = isin.intersectObject(govde, true).find(c => c.object.material === boyaMat || c.object.material === arabaMalzemeleri.boya || c.object.material === arabaMalzemeleri.boya2 || c.object.material === arabaMalzemeleri.karbon && c.point.y < 1);
+                const v = isin.intersectObject(govde, true).find(c => {
+                    if (!c.object.visible || c.point.y >= 1) return false;
+                    const mats = Array.isArray(c.object.material) ? c.object.material : [c.object.material];
+                    return mats.some(m => m && (
+                        m === boyaMat || m === arabaMalzemeleri.boya || m === arabaMalzemeleri.boya2 ||
+                        m === arabaMalzemeleri.karbon || (m.userData && m.userData.sehirGLBRole === 'paint')
+                    ));
+                });
                 return v ? v.point.y : null;
             };
         }
@@ -5313,12 +5320,18 @@ const OzelArabalar = (() => {
         const neonGeo = new THREE.PlaneGeometry(1, 1);
 
         // govdeYeri: gövdenin bağlı olduğu grup; kok: tekerleklerle birlikte arabanın tamamı; boya: gövde boyası
-        function gorunumUygula(govde, govdeYeri, kok, tekerListesi, i, gorunum, boya) {
+        function gorunumUygula(govde, govdeYeri, kok, tekerListesi, i, gorunum, boya, stopMaterial = oyuncuStopMat) {
             const [jant, jantRenk, spoyler, kaput, neon, cam] = gorunumTemizle(gorunum);
             for (const yer of [govdeYeri, kok]) yer.children.filter(c => c.userData.gorunumEki).forEach(c => yer.remove(c));
             const ekle = (yer, nesne) => { nesne.userData.gorunumEki = true; yer.add(nesne); };
-            // GLB materyal adları model incelenince manifestte eşleştirilir.
-            if (window.SehirGLB && boya && boya.color) window.SehirGLB.applyPaint(govde, boya.color);
+            // GLB boya, far ve fren lambası materyallerini oyunun mevcut sistemlerine bağla.
+            if (window.SehirGLB) {
+                if (boya && boya.color) window.SehirGLB.applyPaint(govde, boya.color);
+                if (window.SehirGLB.applyMaterialRole) {
+                    window.SehirGLB.applyMaterialRole(govde, 'far', farMat);
+                    window.SehirGLB.applyMaterialRole(govde, 'stop', stopMaterial);
+                }
+            }
 
             // Cam filmi
             govde.traverse(m => {
@@ -5438,7 +5451,10 @@ const OzelArabalar = (() => {
             izSeritleri.forEach(s => { s.noktalar = []; s.m.visible = false; s.kopuk = true; });
             const oyuncuGovdeRef = ozelAraba.govde;
             oyuncuGovdeRef.userData.ssGLBOnReady = () => {
-                if (ozelAraba && ozelAraba.govde === oyuncuGovdeRef) oyuncuGorunumu();
+                if (ozelAraba && ozelAraba.govde === oyuncuGovdeRef) {
+                    arkaYukseklikCache.delete(i);
+                    oyuncuGorunumu();
+                }
             };
             oyuncuGorunumu();
             oyuncuAyari();
@@ -5726,6 +5742,7 @@ const OzelArabalar = (() => {
             const vitrinParcalarRef = vitrin.parcalar;
             vitrin.parcalar.govde.userData.ssGLBOnReady = () => {
                 if (vitrin.parcalar !== vitrinParcalarRef) return;
+                arkaYukseklikCache.delete(i);
                 gorunumUygula(vitrinParcalarRef.govde, vitrinParcalarRef.kasaG, vitrin.grup,
                     vitrinParcalarRef.tekerListesi, i, gorunum, boyaMat);
                 ayarUygula(vitrinParcalarRef.tekerListesi, vitrinParcalarRef.kasaG, kayit.ayar[i], 0);
@@ -9933,10 +9950,11 @@ const Gorevler = (() => {
         };
         govde.traverse(degistir);
         o.govdeKap.add(govde);
-        gorunumUygula(govde, o.govdeKap, o.govdeKap, tekerler, a, o.g, o.boya);
+        gorunumUygula(govde, o.govdeKap, o.govdeKap, tekerler, a, o.g, o.boya, o.stopMat);
         govde.userData.ssGLBOnReady = () => {
             if (o.glbGovdeRef !== govde) return;
-            gorunumUygula(govde, o.govdeKap, o.govdeKap, tekerler, a, o.g, o.boya);
+            arkaYukseklikCache.delete(a);
+            gorunumUygula(govde, o.govdeKap, o.govdeKap, tekerler, a, o.g, o.boya, o.stopMat);
         };
         o.tekerler = tekerler.map(t => t.donen);
         o.onPivotlar = tekerler.filter(t => t.z > 0).map(t => t.pivot);
