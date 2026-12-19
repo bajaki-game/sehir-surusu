@@ -6,12 +6,12 @@
     'use strict';
 
     const VEHICLE_MODELS = {
-        baslangic: { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
-        kivilcim:  { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
-        boga:      { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
-        daghan:    { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
-        poyraz:    { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } },
-        kasirga:   { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [] } }
+        baslangic: { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [], stop: [], far: [], hood: [] } },
+        kivilcim:  { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [], stop: [], far: [], hood: [] } },
+        boga:      { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [], stop: [], far: [], hood: [] } },
+        daghan:    { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [], stop: [], far: [], hood: [] } },
+        poyraz:    { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [], stop: [], far: [], hood: [] } },
+        kasirga:   { url: '', rotationY: Math.PI, scale: null, autoFit: true, hideNodes: [], materials: { paint: [], glass: [], stop: [], far: [], hood: [] } }
     };
 
     const states = new Map();
@@ -98,10 +98,12 @@
         if (matchName(names, roles.glass)) return 'glass';
         if (matchName(names, roles.stop)) return 'stop';
         if (matchName(names, roles.far)) return 'far';
+        if (matchName(names, roles.hood)) return 'hood';
         if (/paint|bodywork|carbody|car_paint|carpaint|kaporta|boya|exterior/.test(names)) return 'paint';
         if (/glass|window|windshield|windscreen|cam/.test(names)) return 'glass';
         if (/brake.?light|tail.?light|taillight|rear.?light|stop.?lamp|\\bstop\\b|fren/.test(names)) return 'stop';
         if (/head.?light|headlamp|front.?lamp|front.?light|low.?beam|high.?beam|\\bfar\\b/.test(names)) return 'far';
+        if (/hood|bonnet|kaput/.test(names)) return 'hood';
         return '';
     }
 
@@ -262,15 +264,22 @@
     }
 
     function applyMaterialRole(bodyGroup, role, material) {
-        if (!bodyGroup || !role || !material) return;
+        if (!bodyGroup || !role || !material) return 0;
+        let replaced = 0;
         bodyGroup.traverse(object => {
             if (!object.isMesh) return;
-            const replace = current => current && current.userData && current.userData.sehirGLBRole === role
-                ? material : current;
+            const replace = current => {
+                if (current && current.userData && current.userData.sehirGLBRole === role) {
+                    replaced++;
+                    return material;
+                }
+                return current;
+            };
             object.material = Array.isArray(object.material)
                 ? object.material.map(replace)
                 : replace(object.material);
         });
+        return replaced;
     }
 
     function applyPaint(bodyGroup, color) {
