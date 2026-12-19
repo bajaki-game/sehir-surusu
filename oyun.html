@@ -105,6 +105,93 @@
 
     <script src="three.min.js"></script>
 
+    <!-- GLB araç sistemi: Three.js sürümüyle eşleşen GLTFLoader çalışma anında yüklenir. -->
+    <script>
+    (() => {
+        'use strict';
+        window.GLB_ARAC_HAZIRLIK = true;
+        window.GLB_ARAC_DOSYALARI = {
+            oyuncu: Object.create(null),
+            trafik: Object.create(null),
+            polis: '',
+            otobus: '',
+            parkli: ''
+        };
+
+        const onbellek = new Map();
+        let yukleyiciSozu = null;
+
+        function yukleyiciHazir() {
+            if (window.THREE && THREE.GLTFLoader) return Promise.resolve(new THREE.GLTFLoader());
+            if (!yukleyiciSozu) {
+                yukleyiciSozu = new Promise((resolve, reject) => {
+                    const rev = Number.parseInt(THREE.REVISION, 10);
+                    if (!Number.isFinite(rev) || rev > 148) {
+                        reject(new Error('Bu Three.js sürümü için eşleşen klasik GLTFLoader bulunamadı (r' + THREE.REVISION + ').'));
+                        return;
+                    }
+                    const script = document.createElement('script');
+                    script.src = 'https://cdn.jsdelivr.net/npm/three@0.' + rev + '.0/examples/js/loaders/GLTFLoader.js';
+                    script.crossOrigin = 'anonymous';
+                    script.onload = () => {
+                        if (THREE.GLTFLoader) resolve(new THREE.GLTFLoader());
+                        else reject(new Error('GLTFLoader dosyası yüklendi fakat THREE.GLTFLoader oluşmadı.'));
+                    };
+                    script.onerror = () => reject(new Error('GLTFLoader CDN üzerinden yüklenemedi.'));
+                    document.head.appendChild(script);
+                });
+            }
+            return yukleyiciSozu;
+        }
+
+        function sahneYukle(url) {
+            if (!onbellek.has(url)) {
+                onbellek.set(url, yukleyiciHazir().then(loader => new Promise((resolve, reject) => {
+                    loader.load(url, gltf => resolve(gltf.scene), undefined, reject);
+                })));
+            }
+            return onbellek.get(url);
+        }
+
+        function ekle(hedef, url, kimlik) {
+            if (!hedef || !url) return Promise.resolve(null);
+            hedef.userData.glibModeller = hedef.userData.glibModeller || Object.create(null);
+            const anahtar = kimlik || url;
+            if (hedef.userData.glibModeller[anahtar]) return hedef.userData.glibModeller[anahtar];
+            const istek = sahneYukle(url).then(kok => {
+                const model = kok.clone(true);
+                model.name = model.name || ('GLB_' + anahtar);
+                model.traverse(n => {
+                    if (n.isMesh) {
+                        n.castShadow = true;
+                        n.receiveShadow = true;
+                    }
+                });
+                hedef.add(model);
+                hedef.userData.glbModelYuklu = true;
+                hedef.userData.glibModeller[anahtar] = model;
+                for (let p = hedef; p; p = p.parent) p.userData.glbModelYuklu = true;
+                window.dispatchEvent(new CustomEvent('glb-arac-yuklendi', { detail: { kimlik: anahtar, url } }));
+                return model;
+            }).catch(hata => {
+                console.error('[GLB araç] Model yüklenemedi:', url, hata);
+                delete hedef.userData.glibModeller[anahtar];
+                return null;
+            });
+            hedef.userData.glibModeller[anahtar] = istek;
+            return istek;
+        }
+
+        window.GLBAracSistemi = {
+            ekle,
+            yukleyiciHazir,
+            get ucBoyutluSurum() { return THREE.REVISION; },
+            get onbellekBoyutu() { return onbellek.size; }
+        };
+    })();
+    </script>
+
+
     <!-- ===================== MAHALLE MODELLERİ ===================== -->
     <script>
 /*MAHALLE-BASLA*/
@@ -694,25 +781,9 @@ const Mahalle = (() => {
         Y.silindir('duz', DEMIR, x, 3.55, z, 0.34, 3.72, 6, 0.02);
     }
 
-    // Basit ama hacimli park etmiş araba (yerel +z ön)
+    // Eski prosedürel park etmiş araçlar kaldırıldı. GLB park modelleri daha sonra bağlanacak.
     function parkliAraba(Y, renk, D) {
-        const sek = (mat, rk, y1, y2, a, b) => {   // a/b: [x yarı, z1, z2] alt ve üst
-            const p = [[-a[0], y1, a[2]], [a[0], y1, a[2]], [a[0], y1, a[1]], [-a[0], y1, a[1]], [-b[0], y2, b[2]], [b[0], y2, b[2]], [b[0], y2, b[1]], [-b[0], y2, b[1]]];
-            Y.dort(mat, rk, p[0], p[1], p[5], p[4]); Y.dort(mat, rk, p[1], p[2], p[6], p[5]);
-            Y.dort(mat, rk, p[2], p[3], p[7], p[6]); Y.dort(mat, rk, p[3], p[0], p[4], p[7]);
-            Y.dort('duz', renk, p[4], p[5], p[6], p[7]);
-        };
-        sek('duz', renk, 0.35, 0.62, [0.9, -2.15, 2.15], [0.94, -2.2, 2.2]);
-        sek('duz', renk, 0.62, 0.95, [0.94, -2.2, 2.2], [0.86, -2.1, 1.95]);
-        sek('cam', 0x1c2a36, 0.95, 1.42, [0.84, -1.5, 0.85], [0.68, -1.05, 0.2]);
-        for (const x of [-0.82, 0.82]) for (const z of [-1.4, 1.4]) {
-            Y.yatik('duz', 0x111111, x, 0.36, z, 0.36, 0.28, 'x', D ? 12 : 6);
-            if (D) Y.yatik('duz', 0xb9bec4, x * 1.02, 0.36, z, 0.2, 0.3, 'x', 8);
-        }
-        if (D) for (const x of [-0.6, 0.6]) {
-            Y.kutu('duz', 0xfff6d8, x - 0.2, 0.68, 2.12, x + 0.2, 0.8, 2.2, '');
-            Y.kutu('duz', 0xb01818, x - 0.2, 0.72, -2.2, x + 0.2, 0.86, -2.12, '');
-        }
+        // Bilerek boş: park alanlarının çarpışma/yerleşim verileri korunur.
     }
 
     // Bahçe duvarı: taş taban + demir parmaklık (eksenlere paralel)
@@ -4162,6 +4233,7 @@ const OzelArabalar = (() => {
 
         golgeEkle(carGroup, 2.5, 5.4);
         const oyuncuGolgesi = carGroup.children[carGroup.children.length - 1];
+        oyuncuGolgesi.visible = false;
 
         const alevler = [];
         const alevDisGeo = new THREE.ConeGeometry(0.1, 0.8, 10, 1, true);
@@ -4714,32 +4786,36 @@ const OzelArabalar = (() => {
         })();
 
         const tipGeoCache = {};
-        function aracYap(tip, ozelRenk) {
-            if (!tipGeoCache[tip]) tipGeoCache[tip] = tipParcalari(tip);
+        function aracYap(tip, ozelRenk, modelTuru = 'trafik') {
             const T = TIPLER[tip];
             const g = new THREE.Group();
-            const malzemeler = {
-                boya: boyaYap(ozelRenk !== undefined ? ozelRenk : rastgele(trafikRenkleri)),
-                cam: camMat, plastik: plastikMat, krom: kromMat,
-                far: farMat, stop: stopMat, plaka: plakaMat, kemer: kemerMat, kasa: boyaYap(rastgele(kasaRenkleri))
-            };
-            for (const tur in tipGeoCache[tip]) g.add(new THREE.Mesh(tipGeoCache[tip][tur], malzemeler[tur]));
-
             const tekerler = [];
-            const tekerEkle = (x, z, gen) => {
-                const t = trafikTeker(T.tekerR, gen);
-                t.position.set(x, T.tekerR, z);
-                g.add(t);
-                tekerler.push(t);
+            const tekerEkle = (x, z) => {
+                const pivot = new THREE.Group();
+                pivot.position.set(x, T.tekerR, z);
+                pivot.userData.r = T.tekerR;
+                g.add(pivot);
+                tekerler.push(pivot);
             };
-            T.tekerler.forEach(([x, z]) => tekerEkle(x, z, T.tekerGen));
-            if (T.arkaTekerler) T.arkaTekerler.forEach(([x, z]) => tekerEkle(x, z, 0.45));
+            T.tekerler.forEach(([x, z]) => tekerEkle(x, z));
+            if (T.arkaTekerler) T.arkaTekerler.forEach(([x, z]) => tekerEkle(x, z));
 
-            golgeEkle(g, T.w + 0.5, T.L + 0.6);
-            const arac = { grup: g, tekerler: tekerler, w: T.w, L: T.L, tekerR: T.tekerR, maxHiz: T.hiz * (0.85 + Math.random() * 0.3), itmeX: 0, itmeZ: 0 };
-            // Beyaz gövde yalnızca polis aracıdır: yan şeridi mavi olur
-            const serit = ozelRenk === 0xf8fafc ? boyaYap(0x0d47a1) : malzemeler.boya;
-            return TrafikDetay.ekle(arac, tip, malzemeler.boya, malzemeler.kasa, serit);
+            const arac = {
+                grup: g,
+                tekerler,
+                w: T.w,
+                L: T.L,
+                tekerR: T.tekerR,
+                maxHiz: T.hiz * (0.85 + Math.random() * 0.3),
+                itmeX: 0,
+                itmeZ: 0
+            };
+            const dosyalar = window.GLB_ARAC_DOSYALARI;
+            const glbYolu = modelTuru === 'polis'
+                ? dosyalar.polis
+                : (dosyalar.trafik[tip] || dosyalar.trafik.varsayilan);
+            if (glbYolu) window.GLBAracSistemi.ekle(g, glbYolu, modelTuru + ':' + tip);
+            return arac;
         }
 
         // ===================== TRAFİK YAPAY ZEKASI & POLİS ARAÇLARI =====================
@@ -4823,40 +4899,23 @@ const OzelArabalar = (() => {
         })();
 
         function polisAraciYap(index) {
-            const pArac = aracYap('sedan', 0xf8fafc);
-            const kapiSerit = new THREE.Mesh(new THREE.BoxGeometry(1.91, 0.16, 2.38), boyaYap(0x0d47a1));
-            kapiSerit.position.set(0, 0.74, 0.02);
-            const kaputSerit = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.03, 0.96), boyaYap(0x0d47a1));
-            kaputSerit.position.set(0, 0.99, 1.48);
-            pArac.grup.add(kapiSerit, kaputSerit);
+            const pArac = aracYap('sedan', 0xf8fafc, 'polis');
 
+            // GLB polis modeline ışıklar bağlanana kadar siren parçaları görünmez tutulur.
             const bar = new THREE.Group();
-            bar.position.set(0, 1.50, 0.06);
-            const taban = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.06, 0.28), plastikMat);
+            bar.visible = false;
             const mavi = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.22), maviCakarMat.clone());
-            mavi.position.set(-0.24, 0.06, 0);
             const kirmizi = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.22), kirmiziCakarMat.clone());
+            mavi.position.set(-0.24, 0.06, 0);
             kirmizi.position.set(0.24, 0.06, 0);
-            const maviHale = new THREE.Sprite(new THREE.SpriteMaterial({
-                map: cakarHaleDokusu, color: 0x3b82f6, transparent: true, opacity: 0,
-                blending: THREE.AdditiveBlending, depthWrite: false
-            }));
-            maviHale.position.set(-0.24, 0.08, 0);
-            maviHale.scale.set(1.9, 1.9, 1);
-            const kirmiziHale = new THREE.Sprite(new THREE.SpriteMaterial({
-                map: cakarHaleDokusu, color: 0xef4444, transparent: true, opacity: 0,
-                blending: THREE.AdditiveBlending, depthWrite: false
-            }));
-            kirmiziHale.position.set(0.24, 0.08, 0);
-            kirmiziHale.scale.set(1.9, 1.9, 1);
-            bar.add(taban, mavi, kirmizi, maviHale, kirmiziHale);
+            bar.add(mavi, kirmizi);
             pArac.grup.add(bar);
 
             pArac.polis = true;
             pArac.mavi = mavi;
             pArac.kirmizi = kirmizi;
-            pArac.maviHale = maviHale;
-            pArac.kirmiziHale = kirmiziHale;
+            pArac.maviHale = null;
+            pArac.kirmiziHale = null;
             pArac.onKesmeYonu = (index % 2 === 0) ? 1 : -1;
             pArac.maxHiz = 17.5;
             return pArac;
@@ -5149,31 +5208,17 @@ const OzelArabalar = (() => {
         arabaYansimasi(1);
 
         const geometriOnbellek = new Map();
+        // Eski prosedürel araç ağları devre dışı. Araç gövdesi GLB ile doldurulacak.
         function modelGrubu(parcalar) {
-            const grup = new THREE.Group();
-            let geolar = geometriOnbellek.get(parcalar);
-            if (!geolar) {
-                geolar = Object.keys(parcalar).map(ad => {
-                    const g = new THREE.BufferGeometry();
-                    g.setAttribute('position', new THREE.BufferAttribute(parcalar[ad].pos, 3));
-                    g.setAttribute('normal', new THREE.BufferAttribute(parcalar[ad].nor, 3));
-                    g.computeBoundingSphere();
-                    return [ad, g];
-                });
-                geometriOnbellek.set(parcalar, geolar);
-            }
-            for (const [ad, g] of geolar) {
-                const m = new THREE.Mesh(g, arabaMalzemeleri[ad]);
-                m.castShadow = m.receiveShadow = renderer.shadowMap.enabled === true;
-                grup.add(m);
-            }
-            return grup;
+            return new THREE.Group();
         }
 
         // Bir arabanın gövdesini ve dört tekerleğini kurar
         function arabaKur(i) {
             const veri = OzelArabalar.uret(ARABALAR[i].id);
             const govde = modelGrubu(veri.govde);
+            const glbYolu = window.GLB_ARAC_DOSYALARI.oyuncu[ARABALAR[i].id] || window.GLB_ARAC_DOSYALARI.oyuncu.varsayilan;
+            if (glbYolu) window.GLBAracSistemi.ekle(govde, glbYolu, 'oyuncu:' + ARABALAR[i].id);
             const tekerlekler = veri.tekerler.map(([x, z], k) => {
                 const r = k < 2 ? veri.rOn : veri.rArka;
                 const model = k < 2 ? veri.tekerOn : veri.tekerArka;
@@ -5307,6 +5352,8 @@ const OzelArabalar = (() => {
             const [jant, jantRenk, spoyler, kaput, neon, cam] = gorunumTemizle(gorunum);
             for (const yer of [govdeYeri, kok]) yer.children.filter(c => c.userData.gorunumEki).forEach(c => yer.remove(c));
             const ekle = (yer, nesne) => { nesne.userData.gorunumEki = true; yer.add(nesne); };
+            // Eski kaput/jant/spoyler geometrileri GLB araçlarına taşınana kadar üretilmez.
+            if (window.GLB_ARAC_HAZIRLIK) return;
 
             // Cam filmi
             govde.traverse(m => {
@@ -5653,27 +5700,7 @@ const OzelArabalar = (() => {
         }
         garaj.hazir = false;
         function garajDekorAraclari() {
-            if (garaj.hazir) return;
-            garaj.hazir = true;
-            const dekor = (a, renk, x, y, z, ry, ebeveyn) => {
-                const boya = boyaMat.clone(); boya.color.setHex(renk);
-                const boya2 = arabaMalzemeleri.boya2.clone(); boya2.color.setHex(0xe8eaec);
-                const k = arabaKur(a);
-                const degistir = m => { if (!m.isMesh) return; if (m.material === boyaMat) m.material = boya; else if (m.material === arabaMalzemeleri.boya2) m.material = boya2; };
-                k.govde.traverse(degistir);
-                const g = new THREE.Group();
-                g.add(k.govde);
-                k.tekerlekler.forEach(t => { t.pivot.traverse(degistir); g.add(t.pivot); });
-                gorunumUygula(k.govde, g, g, k.tekerlekler, a, gorunumTemizle(undefined), boya);
-                golgeEkle(g, 2.9, 5.6);
-                g.position.set(x, y, z); g.rotation.y = ry;
-                (ebeveyn || vitrinSahne).add(g);
-            };
-            dekor(1, 0x1e6bd6, 0, 1.2, 0, 0, garaj.lift);
-            dekor(2, 0x1f8a4c, 7.2, -0.25, -9, -0.45);
-            dekor(4, 0xb3121d, -8.8, -0.25, -3.2, 0.75);
-            dekor(5, 0x6a2bbf, -12.5, -0.25, -9.5, 0.6);
-            dekor(3, 0xc7ccd4, 12.6, -0.25, -8.5, -0.8);
+            // Eski prosedürel garaj dekor araçları GLB modelleri gelene kadar kaldırıldı.
         }
 
         garajOrtaminiKur();
@@ -7577,7 +7604,7 @@ const OzelArabalar = (() => {
             oyuncuStopMat.emissiveIntensity = frenYapiyor ? 2.5 : 0.7;
 
             for (const a of alevler) {
-                a.visible = nitroAktif;
+                a.visible = false; // GLB araçlarının egzoz noktaları bağlanınca yeniden etkinleştirilecek.
                 if (nitroAktif) a.scale.set(1, 1, 0.7 + Math.random() * 0.6);
             }
             if (ses) ses.nitroGain.gain.setTargetAtTime(nitroAktif ? 0.14 * (window.sehirSesAyarlar?.nitro ?? 1) : 0, ses.ctx.currentTime, 0.08);
@@ -7603,7 +7630,7 @@ const OzelArabalar = (() => {
                 kv.m.position.z += kv.vz * delta;
             }
 
-            if (oyun.can < 35 && Math.random() < 0.25) {
+            if (!window.GLB_ARAC_HAZIRLIK && oyun.can < 35 && Math.random() < 0.25) {
                 dumanUret(carGroup.position.x + snAci * 1.7, 0.7, carGroup.position.z + csAci * 1.7, 0, 0, 0x45474c);
             }
             oyuncuGolgesi.position.y = 0.05;
@@ -8187,25 +8214,28 @@ const Gorevler = (() => {
     }
 
     function otobusYap(bRenk, sRenk) {
-        if (!otobusGeo) otobusGeo = otobusParcalari();
         const g = new THREE.Group();
-        const malzemeler = {
-            boya: boyaYap(bRenk !== undefined ? bRenk : rastgele(otobusRenkleri)), serit: boyaYap(sRenk !== undefined ? sRenk : rastgele(seritRenkleri)),
-            cam: camMat, plastik: plastikMat, krom: kromMat, far: farMat, stop: stopMat,
-            plaka: plakaMat, kemer: kemerMat, tabela: tabelaMat
-        };
-        for (const tur in otobusGeo) g.add(new THREE.Mesh(otobusGeo[tur], malzemeler[tur]));
-
         const tekerler = [];
-        [[-1.05, 3.6, 0.35], [1.05, 3.6, 0.35], [-1.0, -2.8, 0.5], [1.0, -2.8, 0.5]].forEach(([x, z, gen]) => {
-            const t = trafikTeker(0.5, gen);
-            t.position.set(x, 0.5, z);
-            g.add(t);
-            tekerler.push(t);
+        [[-1.05, 3.6], [1.05, 3.6], [-1.0, -2.8], [1.0, -2.8]].forEach(([x, z]) => {
+            const pivot = new THREE.Group();
+            pivot.position.set(x, 0.5, z);
+            pivot.userData.r = 0.5;
+            g.add(pivot);
+            tekerler.push(pivot);
         });
-        golgeEkle(g, 3.0, 11.6);
-        const arac = { grup: g, tekerler: tekerler, w: 2.55, L: 11, tekerR: 0.5, maxHiz: 8 * (0.9 + Math.random() * 0.2), itmeX: 0, itmeZ: 0 };
-        return TrafikDetay.ekle(arac, 'otobus', malzemeler.boya, boyaYap(0xd9dde1), malzemeler.serit);
+        const arac = {
+            grup: g,
+            tekerler,
+            w: 2.55,
+            L: 11,
+            tekerR: 0.5,
+            maxHiz: 8 * (0.9 + Math.random() * 0.2),
+            itmeX: 0,
+            itmeZ: 0
+        };
+        const glbYolu = window.GLB_ARAC_DOSYALARI.otobus;
+        if (glbYolu) window.GLBAracSistemi.ekle(g, glbYolu, 'otobus');
+        return arac;
     }
 
     function trafigeEkle(arac) {
@@ -8360,6 +8390,7 @@ const Gorevler = (() => {
         sp.position.set(x, 0.8, 2.3);
         sp.target.position.set(x * 2, 0, 14);
         carGroup.add(sp, sp.target);
+        sp.visible = false;
         spotlar.push(sp);
     });
     const oyuncuHavuzMat = isikMat(isikHavuzu(true), 0xfff3d6);
@@ -8367,18 +8398,13 @@ const Gorevler = (() => {
     oyuncuHavuz.rotation.x = -Math.PI / 2;
     oyuncuHavuz.position.set(0, 0.06, 12.5);
     carGroup.add(oyuncuHavuz);
+    oyuncuHavuz.visible = false;
 
     const trafikHavuzMat = isikMat(isikHavuzu(true), 0xfff0c8);
     const trafikHavuzGeo = new THREE.PlaneGeometry(8, 16);
     trafikHavuzGeo.rotateX(-Math.PI / 2);
     function trafikFarlariniEkle() {
-        for (const v of trafik) {
-            if (v.grup.userData.farHavuzu) continue;
-            const m = new THREE.Mesh(trafikHavuzGeo, trafikHavuzMat);
-            m.position.set(0, 0.075, v.L / 2 + 7.5);
-            v.grup.add(m);
-            v.grup.userData.farHavuzu = m;
-        }
+        // GLB araçlarının farları modele ait olacak; eski zemine ışık havuzları kapalı.
     }
     trafikFarlariniEkle();
     window.trafikFarlariniEkle = trafikFarlariniEkle;
