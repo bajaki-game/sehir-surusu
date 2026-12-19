@@ -182,6 +182,26 @@
                     model.position.z -= merkez.z;
                     model.position.y -= olcekliKutu.min.y;
                 }
+                // Fizik kutusunu eski araç tanımlarından değil, ölçeklenmiş GLB geometrisinden çıkar.
+                model.updateMatrixWorld(true);
+                const aracKutu = new THREE.Box3().setFromObject(model);
+                const aracBoyut = new THREE.Vector3();
+                aracKutu.getSize(aracBoyut);
+                const glbBounds = {
+                    minX: aracKutu.min.x, maxX: aracKutu.max.x,
+                    minY: aracKutu.min.y, maxY: aracKutu.max.y,
+                    minZ: aracKutu.min.z, maxZ: aracKutu.max.z,
+                    width: aracBoyut.x, height: aracBoyut.y, length: aracBoyut.z
+                };
+                const glbHitbox = {
+                    halfWidth: Math.max(0.25, aracBoyut.x * 0.5 + 0.035),
+                    halfLength: Math.max(0.25, aracBoyut.z * 0.5 + 0.05)
+                };
+                model.userData.aracBounds = glbBounds;
+                model.userData.aracHitbox = glbHitbox;
+                hedef.userData.glbBounds = glbBounds;
+                hedef.userData.glbHitbox = glbHitbox;
+
                 const oyuncuModeli = String(anahtar).startsWith('oyuncu:');
                 model.traverse(n => {
                     // GLB dosyasındaki dört lastik tek mesh grubunda birleştirilmiş.
@@ -5307,6 +5327,7 @@ const OzelArabalar = (() => {
             }
             for (const [ad, g] of geolar) {
                 const m = new THREE.Mesh(g, arabaMalzemeleri[ad]);
+                m.name = ad;
                 m.castShadow = m.receiveShadow = renderer.shadowMap.enabled === true;
                 grup.add(m);
             }
@@ -5318,7 +5339,21 @@ const OzelArabalar = (() => {
             const veri = OzelArabalar.uret(ARABALAR[i].id);
             const govde = modelGrubu(veri.govde);
             const glbYolu = window.GLB_ARAC_DOSYALARI.oyuncu[ARABALAR[i].id] || window.GLB_ARAC_DOSYALARI.oyuncu.varsayilan;
-            if (glbYolu) window.GLBAracSistemi.ekle(govde, glbYolu, 'oyuncu:' + ARABALAR[i].id);
+            if (glbYolu) {
+                const glbYukleme = window.GLBAracSistemi.ekle(govde, glbYolu, 'oyuncu:' + ARABALAR[i].id);
+                Promise.resolve(glbYukleme).then(model => {
+                    if (!model) return;
+                    const hitbox = model.userData.aracHitbox || govde.userData.glbHitbox;
+                    const bounds = model.userData.aracBounds || govde.userData.glbBounds;
+                    if (hitbox) {
+                        govde.userData.glbHitbox = hitbox;
+                        ortakGlbHitbox = hitbox;
+                    }
+                    if (bounds) govde.userData.glbBounds = bounds;
+                    // Model sonradan geldiği için kaput/spoyler eklentilerini GLB yüzeyine yeniden oturt.
+                    if (ozelAraba && ozelAraba.govde === govde) oyuncuGorunumu();
+                }).catch(hata => console.warn('[GLB araç] Fizik sınırı alınamadı:', hata));
+            }
             const tekerlekler = veri.tekerler.map(([x, z], k) => {
                 const r = k < 2 ? veri.rOn : veri.rArka;
                 const model = k < 2 ? veri.tekerOn : veri.tekerArka;
@@ -5336,6 +5371,7 @@ const OzelArabalar = (() => {
         }
 
         let ozelAraba = null;
+        let ortakGlbHitbox = null;
         let icKameraYeri = [1.38, 0.15];
         let kameraYukseltme = 0;
 
@@ -6281,9 +6317,14 @@ const OzelArabalar = (() => {
             else if (oyun.kacis >= KACIS_SURELERI[oyun.seviye - 1]) kacisBasarili();
         }
 
-        // Araçların gerçek yarı genişlik / yarı uzunlukları (ARABALAR sırasıyla)
-        const OYUNCU_BOYUT = [[0.98, 2.38], [0.93, 2.08], [0.98, 2.43], [0.97, 2.26], [0.98, 2.34], [1.01, 2.29]];
-        const oyuncuBoyut = () => OYUNCU_BOYUT[kayit.araba] || OYUNCU_BOYUT[0];
+        // Oyuncu aracının fizik sınırı aktif GLB modelinin gerçek sınır kutusundan alınır.
+        // GLB henüz ağdan yüklenmediyse yalnızca yükleme anı için standart araç oranları kullanılır.
+        const GLB_HITBOX_BEKLEME = Object.freeze({ halfWidth: 1.08, halfLength: 2.35 });
+        const glbHitboxAl = govde => (govde && govde.userData.glbHitbox) || ortakGlbHitbox || GLB_HITBOX_BEKLEME;
+        const oyuncuBoyut = () => {
+            const h = glbHitboxAl(ozelAraba && ozelAraba.govde);
+            return [h.halfWidth, h.halfLength];
+        };
 
         // İki yönlü dikdörtgen (SAT): çakışıyorsa A'yı dışarı itecek en kısa vektör, yoksa null
         function kutuItmesi(ax, az, aa, aw, al, bx, bz, ba, bw, bl) {
@@ -7399,8 +7440,8 @@ const OzelArabalar = (() => {
                 nx += x - hx; nz += z - hz;
                 const digerleri = trafik.map(v => [v, v.aci, v.w / 2, v.L / 2, null]);
                 for (const u of uzakArabalar) {
-                    const b = OYUNCU_BOYUT[u.a] || OYUNCU_BOYUT[0];
-                    if (u.grup.visible) digerleri.push([u, u.grup.rotation.y, b[0], b[1], u]);
+                    const b = ortakGlbHitbox || GLB_HITBOX_BEKLEME;
+                    if (u.grup.visible) digerleri.push([u, u.grup.rotation.y, b.halfWidth, b.halfLength, u]);
                 }
                 if (window.hayaletPolisListesi) for (const h of window.hayaletPolisListesi()) digerleri.push([h, h.aci, h.w / 2, h.L / 2, null]);
                 for (const [v, va, vw, vl, uzak] of digerleri) {
