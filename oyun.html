@@ -5906,29 +5906,64 @@ const OzelArabalar = (() => {
             const en = 440, boy = 260;
             const hedef = new THREE.WebGLRenderTarget(en, boy);
             hedef.texture.encoding = renderer.outputEncoding;
-            const grup = new THREE.Group(), kasaG = new THREE.Group();
-            const { govde, tekerlekler } = arabaKur(i);
-            kasaG.add(govde);
-            grup.add(kasaG, ...tekerlekler.map(t => t.pivot));
-            renkUygula(renk);
-            gorunumUygula(govde, kasaG, grup, tekerlekler, i, gorunum, boyaMat);
-            ayarUygula(tekerlekler, kasaG, kayit.ayar[i], 0);
-            golgeEkle(grup, 2.9, 5.6);
-            // [arabanın dönüşü, kamera yüksekliği, kamera uzaklığı, bakılan yükseklik]
-            const [aci, yuk, uzak, bak] = { araba: [-0.75, 3, 12.5, 0.55], jant: [-1.4, 0.7, 4.2, 0.45], arka: [-2.45, 3.2, 10, 0.8],
-                on: [-0.3, 4.6, 9.5, 0.6], yan: [-1.25, 2.4, 11, 0.7], alt: [-1.0, 3.4, 13, 0.3] }[bakis];
-            grup.rotation.y = aci;
-            const hedefNokta = new THREE.Vector3(0, bak, 0);
+            const grup = new THREE.Group();
+            let jantGorunumu = null;
+
             if (bakis === 'jant') {
-                const t = tekerlekler.find(k => k.x > 0 && k.z > 0);
-                hedefNokta.set(t.x, t.pivot.position.y, t.z).applyAxisAngle(new THREE.Vector3(0, 1, 0), aci);
+                // Jant kartında eski araç kasasını hiç oluşturma; yalnızca seçilen jantın kendisini çiz.
+                const veri = OzelArabalar.uret(ARABALAR[i].id);
+                const secimler = gorunumTemizle(gorunum);
+                const jantNo = secimler[0] || 1;
+                const jantRenkNo = secimler[1];
+                const r = veri.rOn;
+                const tekerModeli = ArabaModelleri.tekerYap(Object.assign(
+                    { r, gen: r > 0.45 ? 0.36 : 0.27, jantOran: 0.72, jantMat: 'jant', dudakMat: 'krom' },
+                    GORUNUM.jant.secenekler[jantNo].t
+                ));
+                jantGorunumu = modelGrubu(tekerModeli.teker);
+                // Lastik, fren diski ve kaliper önizlemede gösterilmez; yalnızca jant parçaları kalır.
+                jantGorunumu.children.forEach(m => {
+                    m.visible = ['jant', 'jantKoyu', 'krom', 'koyu'].includes(m.name);
+                });
+                if (jantRenkNo) {
+                    const boyasi = bellekten(jantBoyalari, jantRenkNo, () =>
+                        gercekRenk(yansiyanMalz(GORUNUM.jantRenk.secenekler[jantRenkNo].renk, 0.75, 0.3))
+                    );
+                    jantGorunumu.children.forEach(m => {
+                        if (['jant', 'jantKoyu', 'krom'].includes(m.name)) m.material = boyasi;
+                    });
+                }
+                jantGorunumu.scale.setScalar(2.8);
+                grup.add(jantGorunumu);
+            } else {
+                const kasaG = new THREE.Group();
+                const { govde, tekerlekler } = arabaKur(i);
+                kasaG.add(govde);
+                grup.add(kasaG, ...tekerlekler.map(t => t.pivot));
+                renkUygula(renk);
+                gorunumUygula(govde, kasaG, grup, tekerlekler, i, gorunum, boyaMat);
+                ayarUygula(tekerlekler, kasaG, kayit.ayar[i], 0);
+                golgeEkle(grup, 2.9, 5.6);
             }
+
+            // [arabanın dönüşü, kamera yüksekliği, kamera uzaklığı, bakılan yükseklik]
+            const [aci, yuk, uzak, bak] = { araba: [-0.75, 3, 12.5, 0.55], jant: [-1.4, 1.4, 5.5, 0],
+                arka: [-2.45, 3.2, 10, 0.8], on: [-0.3, 4.6, 9.5, 0.6],
+                yan: [-1.25, 2.4, 11, 0.7], alt: [-1.0, 3.4, 13, 0.3] }[bakis];
+            if (bakis !== 'jant') grup.rotation.y = aci;
+            const hedefNokta = new THREE.Vector3(0, bak, 0);
             const eskiler = studyoSahne.children.filter(c => c.userData.vitrinArabasi);
             eskiler.forEach(c => { c.visible = false; });
             studyoSahne.add(grup);
             const kamera = new THREE.PerspectiveCamera(24, en / boy, 0.1, 100);
-            kamera.position.set(hedefNokta.x, yuk, hedefNokta.z + uzak);
-            kamera.lookAt(hedefNokta);
+            if (bakis === 'jant') {
+                // Teker aksı X yönünde; kamerayı doğrudan jantın dış yüzüne yerleştir.
+                kamera.position.set(5.5, 1.25, 0.15);
+                kamera.lookAt(hedefNokta);
+            } else {
+                kamera.position.set(hedefNokta.x, yuk, hedefNokta.z + uzak);
+                kamera.lookAt(hedefNokta);
+            }
             renderer.setRenderTarget(hedef);
             renderer.render(studyoSahne, kamera);
             const piksel = new Uint8Array(en * boy * 4);
@@ -5946,7 +5981,6 @@ const OzelArabalar = (() => {
             kucukResimler.set(anahtar, adres);
             return adres;
         }
-
         function vitrinKapat() { vitrin.aktif = false; renkUygula(); }
 
         let vitrinZamani = 0;
