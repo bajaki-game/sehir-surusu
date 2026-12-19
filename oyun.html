@@ -5377,7 +5377,7 @@ const OzelArabalar = (() => {
 
         // ---------------- Görünüş parçaları: jant, spoyler, kaput, neon, cam filmi ----------------
         const jantModelleri = new Map(), jantBoyalari = new Map(), camFilmleri = new Map(), kaputBoyalari = new Map(), neonBoyalari = new Map();
-        const kaputGeoCache = new Map(), arkaYukseklikCache = new Map();
+        const glbKaputGeoCache = new WeakMap();
         const bellekten = (m, anahtar, uret) => { if (!m.has(anahtar)) m.set(anahtar, uret()); return m.get(anahtar); };
         function yansiyanMalz(renk, metal, puruz) {
             const m = malz(renk, metal, puruz, { side: THREE.DoubleSide });
@@ -5408,41 +5408,120 @@ const OzelArabalar = (() => {
         // Seçenek adındaki renk ekranda da öyle görünsün
         const gercekRenk = m => { m.color.convertSRGBToLinear(); return m; };
 
-        // Spoyler ve kaput her arabanın kendi gövdesine oturtulur: yüzey yüksekliği yukarıdan ışınla ölçülür
-        function govdeOlc(i) {
-            const govde = arabaKur(i).govde;
+        // Yalnızca GLB'nin gerçek Body_Geo/Body_Shd yüzeyini aksesuarlar için kullan.
+        function glbGovdeMeshleri(govde) {
+            if (!govde) return [];
+            const meshes = [];
+            const bodyRoot = govde.getObjectByName('Body_Geo');
+            const kaynak = bodyRoot || govde;
+            kaynak.traverse(n => {
+                if (!n.isMesh) return;
+                const mats = Array.isArray(n.material) ? n.material : [n.material];
+                if (bodyRoot || mats.some(m => m && m.name === 'Body_Shd')) meshes.push(n);
+            });
+            return meshes;
+        }
+
+        // GLB yüzeyine yerel koordinatta yukarıdan ışın gönder; yalnızca yukarı bakan sacı kabul et.
+        function glbGovdeVurusu(govde, govdeYeri, meshes, ray, x, z) {
+            const bounds = govde && govde.userData.glbBounds;
+            if (!bounds || !meshes.length) return null;
             govde.updateMatrixWorld(true);
-            const isin = new THREE.Raycaster(), asagi = new THREE.Vector3(0, -1, 0);
+            govdeYeri.updateMatrixWorld(true);
+            const yukari = bounds.maxY + 3;
+            const origin = govde.localToWorld(new THREE.Vector3(x, yukari, z));
+            const alt = govde.localToWorld(new THREE.Vector3(x, bounds.minY - 2, z));
+            const yon = alt.sub(origin).normalize();
+            ray.set(origin, yon);
+            const hits = ray.intersectObjects(meshes, true);
+            for (const hit of hits) {
+                if (!hit.face) continue;
+                const normal = hit.face.normal.clone().applyMatrix3(
+                    new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)
+                ).normalize();
+                if (normal.y < 0.28) continue;
+                const yuzey = hit.point.clone().addScaledVector(normal, 0.012);
+                return {
+                    point: govdeYeri.worldToLocal(yuzey),
+                    y: govdeYeri.worldToLocal(hit.point.clone()).y
+                };
+            }
+            return null;
+        }
+
+        function govdeOlc(i, govde, govdeYeri) {
+            const meshes = glbGovdeMeshleri(govde);
+            const ray = new THREE.Raycaster();
             return (x, z) => {
-                isin.set(new THREE.Vector3(x, 6, z), asagi);
-                // Yalnızca boyalı saca oturt: tavan bagajı, fabrika kanadı gibi ekleri atla
-                const v = isin.intersectObject(govde, true).find(c => c.object.material === boyaMat || c.object.material === arabaMalzemeleri.boya || c.object.material === arabaMalzemeleri.boya2 || c.object.material === arabaMalzemeleri.karbon && c.point.y < 1);
-                return v ? v.point.y : null;
+                const hit = glbGovdeVurusu(govde, govdeYeri, meshes, ray, x, z);
+                return hit ? hit.y : null;
             };
         }
-        // [spoylerin z'si, genişliği]
-        const SPOYLER_YERI = [[-2.0, 0.82], [-1.72, 0.66], [-2.14, 0.86], [-1.9, 0.82], [-1.96, 0.84], [-1.98, 0.86]];
 
-        function kaputGeo(i) {
-            return bellekten(kaputGeoCache, i, () => {
-                const { pos, nor } = OzelArabalar.uret(ARABALAR[i].id).kaput;
-                const uv = new Float32Array(pos.length / 3 * 2);
-                for (let k = 0; k < pos.length / 3; k++) { uv[2 * k] = pos[3 * k] * 5; uv[2 * k + 1] = pos[3 * k + 2] * 5; }
-                const g = new THREE.BufferGeometry();
-                g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-                g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-                g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-                return g;
-            });
+        // Kaput renk kaplamasını eski aracın hazır geometrisinden değil GLB kaput yüzeyinden üret.
+        function glbKaputGeo(govde, govdeYeri) {
+            if (!govde || !govdeYeri || !govde.userData.glbBounds) return null;
+            if (glbKaputGeoCache.has(govde)) return glbKaputGeoCache.get(govde);
+            const bounds = govde.userData.glbBounds;
+            const genislik = bounds.maxX - bounds.minX;
+            const uzunluk = bounds.maxZ - bounds.minZ;
+            const yarimGen = Math.min(genislik * 0.37, 0.86);
+            // Oyunun ileri yönü +Z; kaput ön yarının üst yüzeyindedir.
+            const zBas = bounds.minZ + uzunluk * 0.55;
+            const zBit = bounds.minZ + uzunluk * 0.89;
+            const sutun = 12, satir = 14;
+            const ray = new THREE.Raycaster();
+            const meshes = glbGovdeMeshleri(govde);
+            if (!meshes.length) return null;
+            const noktalar = [];
+            for (let j = 0; j <= satir; j++) {
+                const z = zBas + (zBit - zBas) * j / satir;
+                const satirNokta = [];
+                for (let k = 0; k <= sutun; k++) {
+                    const x = -yarimGen + 2 * yarimGen * k / sutun;
+                    satirNokta.push(glbGovdeVurusu(govde, govdeYeri, meshes, ray, x, z));
+                }
+                noktalar.push(satirNokta);
+            }
+            const pos = [], uv = [];
+            const ucgen = (a, b, c) => {
+                for (const p of [a, b, c]) {
+                    pos.push(p.point.x, p.point.y, p.point.z);
+                    uv.push(p.u, p.v);
+                }
+            };
+            for (let j = 0; j < satir; j++) for (let k = 0; k < sutun; k++) {
+                const a = noktalar[j][k], b = noktalar[j][k + 1];
+                const c = noktalar[j + 1][k + 1], d = noktalar[j + 1][k];
+                if (!a || !b || !c || !d) continue;
+                a.u = k / sutun; a.v = j / satir;
+                b.u = (k + 1) / sutun; b.v = j / satir;
+                c.u = (k + 1) / sutun; c.v = (j + 1) / satir;
+                d.u = k / sutun; d.v = (j + 1) / satir;
+                ucgen(a, d, b);
+                ucgen(b, d, c);
+            }
+            if (pos.length < 9) return null;
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+            geo.computeVertexNormals();
+            glbKaputGeoCache.set(govde, geo);
+            return geo;
         }
 
         const kutuGeo = new THREE.BoxGeometry(1, 1, 1);
-        function spoylerYap(i, tur, boya) {
-            const [z, gen] = SPOYLER_YERI[i];
-            const y = bellekten(arkaYukseklikCache, i, () => {
-                const olc = govdeOlc(i);
-                return Math.max(...[-0.4, 0, 0.4].map(x => olc(x, z) || 0.9));
-            });
+        function spoylerYap(i, tur, boya, govde, govdeYeri) {
+            const bounds = govde && govde.userData.glbBounds;
+            if (!bounds) return null;
+            const genislik = bounds.maxX - bounds.minX;
+            const uzunluk = bounds.maxZ - bounds.minZ;
+            const gen = genislik * 0.38;
+            const z = bounds.minZ + uzunluk * 0.11;
+            const olc = govdeOlc(i, govde, govdeYeri);
+            const yukseklikler = [-0.65, 0, 0.65].map(t => olc(gen * t, z)).filter(Number.isFinite);
+            if (!yukseklikler.length) return null;
+            const y = Math.max(...yukseklikler);
             const g = new THREE.Group();
             const parca = (mat, x, yy, zz, sx, sy, sz, egim = 0) => {
                 const m = new THREE.Mesh(kutuGeo, mat);
@@ -5528,8 +5607,14 @@ const OzelArabalar = (() => {
                 donen.add(teker);
             }
 
-            if (spoyler) ekle(govdeYeri, spoylerYap(i, spoyler, boya));
-            if (kaput) ekle(govdeYeri, new THREE.Mesh(kaputGeo(i), kaputMalz(kaput)));
+            if (spoyler) {
+                const spoilerModeli = spoylerYap(i, spoyler, boya, govde, govdeYeri);
+                if (spoilerModeli) ekle(govdeYeri, spoilerModeli);
+            }
+            if (kaput) {
+                const kaputModeli = glbKaputGeo(govde, govdeYeri);
+                if (kaputModeli) ekle(govdeYeri, new THREE.Mesh(kaputModeli, kaputMalz(kaput)));
+            }
             if (neon) {
                 const p = new THREE.Mesh(neonGeo, bellekten(neonBoyalari, neon, () => new THREE.MeshBasicMaterial({
                     map: neonDoku, color: GORUNUM.neon.secenekler[neon].renk, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
