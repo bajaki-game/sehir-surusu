@@ -5444,6 +5444,7 @@ const OzelArabalar = (() => {
         }
 
         function arabaGoster(i) {
+            carGroup.userData.glbModelYuklu = false;
             if (ozelAraba) {
                 kasaIc.remove(ozelAraba.govde);
                 ozelAraba.tekerlekler.forEach(t => carGroup.remove(t.pivot));
