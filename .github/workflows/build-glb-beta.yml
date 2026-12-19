@@ -1,0 +1,236 @@
+name: Build GLB beta installer
+
+on:
+  push:
+    branches:
+      - feature/glb-vehicle-pipeline
+    paths:
+      - oyun.html
+      - surum.json
+      - glb-vehicle-loader.js
+      - assets/vehicles/**
+      - .github/workflows/build-glb-beta.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-beta-installer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: GLB test dalini indir
+        uses: actions/checkout@v4
+
+      - name: GLB beta kurulum ZIP'ini olustur ve denetle
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import re
+          import shutil
+          import zipfile
+
+          branch = "feature/glb-vehicle-pipeline"
+          source = pathlib.Path("Sehir_Surusu_Kurulum.zip")
+          game_html = pathlib.Path("oyun.html")
+          loader_file = pathlib.Path("glb-vehicle-loader.js")
+          asset_dir = pathlib.Path("assets/vehicles")
+
+          expected_models = [
+              "1993_mitsubishi_galant.glb",
+              "1997_fso_polonez_mr97_lp (1).glb",
+              "2003_cadillac_escalade_esv.glb",
+              "chevrolet_camaro_car_freee.glb",
+              "dodge_challenger_-_muscle_car_-_low-poly (1) (1).glb",
+              "opel_astra_j_sedan.glb",
+          ]
+
+          for required in (source, game_html, loader_file):
+              if not required.is_file():
+                  raise SystemExit(f"HATA: Gerekli dosya bulunamadi: {required}")
+
+          version_data = json.loads(pathlib.Path("surum.json").read_text(encoding="utf-8"))
+          version = int(version_data["surum"])
+          html_text = game_html.read_text(encoding="utf-8")
+          loader_text = loader_file.read_text(encoding="utf-8")
+
+          html_version = re.search(r"const\\s+OYUN_SURUMU\\s*=\\s*(\\d+)", html_text)
+          if not html_version or int(html_version.group(1)) != version:
+              raise SystemExit("HATA: oyun.html surumu ile surum.json eslesmiyor.")
+
+          if not re.search(r'<script\\s+src=["\\']glb-vehicle-loader\\.js["\\']', html_text):
+              raise SystemExit("HATA: oyun.html GLB arac yukleyicisini cagirmiyor.")
+
+          asset_base = f"https://raw.githubusercontent.com/bajaki-game/sehir-surusu/{branch}/assets/vehicles/"
+          if asset_base not in loader_text:
+              raise SystemExit("HATA: GLB yukleyicisinin model adresleri beta dalina bakmiyor.")
+
+          missing_models = []
+          for model in expected_models:
+              path = asset_dir / model
+              if not path.is_file() or path.stat().st_size < 1024:
+                  missing_models.append(model)
+          if missing_models:
+              raise SystemExit("HATA: GLB modelleri eksik veya bozuk: " + ", ".join(missing_models))
+
+          encoded_names = [
+              "1993_mitsubishi_galant.glb",
+              "1997_fso_polonez_mr97_lp%20(1).glb",
+              "2003_cadillac_escalade_esv.glb",
+              "chevrolet_camaro_car_freee.glb",
+              "dodge_challenger_-_muscle_car_-_low-poly%20(1)%20(1).glb",
+              "opel_astra_j_sedan.glb",
+          ]
+          unresolved = [name for name in encoded_names if name not in loader_text]
+          if unresolved:
+              raise SystemExit("HATA: GLB yukleyici manifestinde model adresi eksik: " + ", ".join(unresolved))
+
+          build = pathlib.Path("build_glb_beta")
+          if build.exists():
+              shutil.rmtree(build)
+          build.mkdir()
+
+          with zipfile.ZipFile(source, "r") as z:
+              bad_source = z.testzip()
+              if bad_source:
+                  raise SystemExit("HATA: Kaynak kurulum ZIP'i bozuk: " + bad_source)
+              names = z.namelist()
+              main_path = next((n for n in names if n.endswith("/app/main.js")), None)
+              if not main_path:
+                  raise SystemExit("HATA: Kaynak ZIP icinde app/main.js yok.")
+              package_root = main_path.split("/app/main.js")[0]
+              required_paths = [
+                  f"{package_root}/KURULUM.bat",
+                  f"{package_root}/OKU.txt",
+                  f"{package_root}/app/main.js",
+                  f"{package_root}/app/oyun.html",
+                  f"{package_root}/app/three.min.js",
+                  f"{package_root}/app/guncelleyici.js",
+                  f"{package_root}/app/surum.json",
+              ]
+              absent = [name for name in required_paths if name not in names]
+              if absent:
+                  raise SystemExit("HATA: Kurulum paketinde dosya eksik: " + ", ".join(absent))
+              z.extractall(build)
+
+          package = build / package_root
+          app = package / "app"
+          three_text = (app / "three.min.js").read_text(encoding="utf-8", errors="replace")
+          three_match = re.search(r"const\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*['\\"](\\d+)['\\"]", three_text)
+          if not three_match or not re.search(r"\\.REVISION\\s*=\\s*" + re.escape(three_match.group(1)) + r"\\b", three_text):
+              raise SystemExit("HATA: Paket icindeki Three.js surumu dogrulanamadi.")
+          three_revision = int(three_match.group(2))
+          if three_revision >= 148:
+              raise SystemExit(
+                  f"HATA: Three.js r{three_revision} klasik GLTFLoader ile uyumsuz olabilir; beta paketi uretilmedi."
+              )
+
+          # Oyun dosyasi ve GLB yukleyicisi yalnizca ayri beta klasorune kopyalanir.
+          shutil.copy2(game_html, app / "oyun.html")
+          shutil.copy2(loader_file, app / "glb-vehicle-loader.js")
+
+          # Beta kurulumu normal oyunun kurulum klasorunu veya kisayolunu kullanmaz.
+          setup_path = package / "KURULUM.bat"
+          setup = setup_path.read_text(encoding="utf-8").replace("\\r\\n", "\\n")
+          normal_target = 'set "HEDEF=%LOCALAPPDATA%\\\\SehirSurusu"'
+          beta_target = 'set "HEDEF=%LOCALAPPDATA%\\\\SehirSurusu_GLB_BETA"'
+          if normal_target not in setup:
+              raise SystemExit("HATA: Normal oyun kurulum hedefi bulunamadi; guvenlik icin paketleme durduruldu.")
+          setup = setup.replace(normal_target, beta_target)
+          normal_shortcut = "Desktop')+'\\\\Sehir Surusu.lnk'"
+          beta_shortcut = "Desktop')+'\\\\Sehir Surusu - GLB Beta.lnk'"
+          if normal_shortcut not in setup:
+              raise SystemExit("HATA: Normal masaustu kisayolu bulunamadi.")
+          setup = setup.replace(normal_shortcut, beta_shortcut)
+          setup = setup.replace('Sehir Surusu" kisayolu eklendi.', 'Sehir Surusu - GLB Beta" kisayolu eklendi.')
+          setup_path.write_text(setup.replace("\\n", "\\r\\n"), encoding="utf-8")
+
+          # Kurulumdan sonraki guncellemeler de yalnizca GLB beta dalini izler.
+          updater_path = app / "guncelleyici.js"
+          updater = updater_path.read_text(encoding="utf-8")
+          main_url = "https://raw.githubusercontent.com/bajaki-game/sehir-surusu/main/"
+          beta_url = f"https://raw.githubusercontent.com/bajaki-game/sehir-surusu/{branch}/"
+          updater = updater.replace(main_url, beta_url)
+          if beta_url not in updater:
+              raise SystemExit("HATA: Beta guncelleyici adresi ayarlanamadi.")
+          updater_path.write_text(updater, encoding="utf-8")
+          (app / "surum.json").write_text(
+              json.dumps({"surum": version}, ensure_ascii=False) + "\\n",
+              encoding="utf-8"
+          )
+
+          instructions = (
+              "SEHIR SURUSU - GLB BETA KURULUMU\\n\\n"
+              "1) ZIP dosyasini Tumunu Ayikla ile bir klasore cikartin.\\n"
+              "2) KURULUM.bat dosyasina cift tiklayin.\\n"
+              "3) Masaustunde 'Sehir Surusu - GLB Beta' kisayolu olusur.\\n\\n"
+              "ONEMLI: Bu beta %LOCALAPPDATA%\\\\SehirSurusu_GLB_BETA klasorune kurulur. "
+              "Normal oyunun %LOCALAPPDATA%\\\\SehirSurusu klasorune ve normal kisayoluna dokunmaz.\\n\\n"
+              "GLB modelleri beta dalindaki GitHub adreslerinden indirilir. Model yuklemesi icin internet gerekir. "
+              "GLB yuklenemezse mevcut prosedurel arac modeli yedek olarak kalir.\\n\\n"
+              "Bu bir test surumudur; araclarin gorunusu ve surus davranisi oyunda kontrol edilmelidir.\\n"
+          )
+          (package / "OKU.txt").write_text(instructions, encoding="utf-8")
+
+          report = [
+              "SEHIR SURUSU - GLB BETA PAKET DENETIMI",
+              f"Beta dal: {branch}",
+              f"Oyun surumu: {version}",
+              f"Three.js revision: r{three_revision}",
+              f"GLB model sayisi: {len(expected_models)} / 6",
+              "GLB yukleyici: app/glb-vehicle-loader.js",
+              "GLB model kaynagi: beta dalindaki raw GitHub adresleri (internet gerekir)",
+              "Kurulum hedefi: %LOCALAPPDATA%\\SehirSurusu_GLB_BETA",
+              "Masaustu kisayolu: Sehir Surusu - GLB Beta",
+              "Ana oyun kurulum klasoru, main dali ve kaynak ZIP degistirilmedi.",
+          ]
+          (build / "DENETIM_RAPORU.txt").write_text("\\n".join(report) + "\\n", encoding="utf-8")
+
+          output = pathlib.Path("Sehir_Surusu_GLB_BETA.zip")
+          with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              for file in sorted(package.rglob("*")):
+                  if file.is_file():
+                      z.write(file, file.relative_to(build).as_posix())
+              z.write(build / "DENETIM_RAPORU.txt", "DENETIM_RAPORU.txt")
+
+          with zipfile.ZipFile(output, "r") as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit("HATA: Son ZIP butunluk kontrolu basarisiz: " + bad)
+              contents = z.namelist()
+              html_inside = next((n for n in contents if n.endswith("/app/oyun.html")), None)
+              loader_inside = next((n for n in contents if n.endswith("/app/glb-vehicle-loader.js")), None)
+              updater_inside = next((n for n in contents if n.endswith("/app/guncelleyici.js")), None)
+              setup_inside = next((n for n in contents if n.endswith("/KURULUM.bat")), None)
+              if not all((html_inside, loader_inside, updater_inside, setup_inside)):
+                  raise SystemExit("HATA: Son beta ZIP icinde temel GLB dosyalari eksik.")
+              if z.read(html_inside) != game_html.read_bytes():
+                  raise SystemExit("HATA: Son ZIP'teki oyun.html kaynak dosyayla ayni degil.")
+              if z.read(loader_inside) != loader_file.read_bytes():
+                  raise SystemExit("HATA: Son ZIP'teki GLB yukleyicisi kaynak dosyayla ayni degil.")
+              final_setup = z.read(setup_inside).decode("utf-8", errors="replace")
+              if beta_target not in final_setup or beta_shortcut not in final_setup:
+                  raise SystemExit("HATA: Son ZIP normal oyun kurulum yolunu ayirmiyor.")
+              final_updater = z.read(updater_inside).decode("utf-8", errors="replace")
+              if beta_url not in final_updater:
+                  raise SystemExit("HATA: Son ZIP guncelleyicisi beta dalina bakmiyor.")
+
+          digest = hashlib.sha256(output.read_bytes()).hexdigest()
+          print("\\n".join(report))
+          print(f"ZIP boyutu: {output.stat().st_size} bayt")
+          print(f"SHA256: {digest}")
+          print("ZIP butunluk ve dosya eslesme testleri: BASARILI")
+          PY
+
+      - name: GLB beta ZIP dosyasini artifact olarak yayinla
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sehir-Surusu-GLB-Beta
+          path: |
+            Sehir_Surusu_GLB_BETA.zip
+            build_glb_beta/DENETIM_RAPORU.txt
+          if-no-files-found: error
+          retention-days: 7
