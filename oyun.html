@@ -189,7 +189,7 @@
                 // Model geldikten sonra yalnızca oyuncu gövdesinin prosedürel yedeğini gizle.
                 if (String(anahtar).startsWith('oyuncu:')) {
                     hedef.children.forEach(c => {
-                        if (c !== model && c.isGroup) c.visible = false;
+                        if (c !== model) c.visible = false;
                     });
                 }
                 hedef.userData.glbModelYuklu = true;
