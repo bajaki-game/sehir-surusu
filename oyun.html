@@ -5177,13 +5177,6 @@ const OzelArabalar = (() => {
         function arabaKur(i) {
             const veri = OzelArabalar.uret(ARABALAR[i].id);
             const govde = modelGrubu(veri.govde);
-            // GLB gelene kadar mevcut geometri kullanılır; yüklendiğinde aynı gövde kabı güncellenir.
-            if (window.SehirGLB) {
-                window.SehirGLB.useBody(ARABALAR[i].id, govde, {
-                    targetWidth: Math.max(0.5, (veri.golge[0] || 3.2) - 0.7),
-                    targetLength: Math.max(1, (veri.golge[1] || 5.6) - 0.8)
-                });
-            }
             const tekerlekler = veri.tekerler.map(([x, z], k) => {
                 const r = k < 2 ? veri.rOn : veri.rArka;
                 const model = k < 2 ? veri.tekerOn : veri.tekerArka;
@@ -5191,12 +5184,21 @@ const OzelArabalar = (() => {
                 pivot.position.set(x, r, z);
                 const donen = new THREE.Group();
                 donen.userData.r = r;
+                donen.userData.baseR = r;
                 const teker = modelGrubu(model.teker), kaliper = modelGrubu(model.kaliper);
                 if (x < 0) teker.rotation.y = kaliper.rotation.y = Math.PI;
                 donen.add(teker);
                 pivot.add(donen, kaliper);
                 return { pivot, donen, x, z };
             });
+            // GLB başarıyla yüklenirse gövde ve dört teker merkezi aynı modelden ölçülür.
+            // Ağ/loader hatasında mevcut prosedürel gövde ve tekerlekler korunur.
+            if (window.SehirGLB) {
+                window.SehirGLB.useBody(ARABALAR[i].id, govde, {
+                    targetWidth: Math.max(0.5, (veri.golge[0] || 3.2) - 0.7),
+                    targetLength: Math.max(1, (veri.golge[1] || 5.6) - 0.8)
+                }, tekerlekler);
+            }
             return { veri, govde, tekerlekler };
         }
 
@@ -5460,10 +5462,18 @@ const OzelArabalar = (() => {
             oyuncuGolgesi.scale.set(veri ? veri.golge[0] / 2.5 : 1, veri ? veri.golge[1] / 5.4 : 1, 1);
             izSeritleri.forEach(s => { s.noktalar = []; s.m.visible = false; s.kopuk = true; });
             const oyuncuGovdeRef = ozelAraba.govde;
+            oyuncuGovdeRef.userData.ssGLBWheelsOnReady = () => {
+                if (ozelAraba && ozelAraba.govde === oyuncuGovdeRef) {
+                    tekerOfsetler.splice(0, tekerOfsetler.length, ...ozelAraba.tekerlekler.map(t => [t.x, t.z]));
+                    onPivotlar.splice(0, onPivotlar.length, ...ozelAraba.tekerlekler.filter(t => t.z > 0).map(t => t.pivot));
+                    onPivotlar.forEach(p => { p.rotation.y = 0; });
+                }
+            };
             oyuncuGovdeRef.userData.ssGLBOnReady = () => {
                 if (ozelAraba && ozelAraba.govde === oyuncuGovdeRef) {
                     arkaYukseklikCache.delete(i);
                     oyuncuGorunumu();
+                    oyuncuAyari();
                 }
             };
             oyuncuGorunumu();
