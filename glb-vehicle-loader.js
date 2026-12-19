@@ -92,7 +92,13 @@
     }
 
     function materialRole(mesh, material, config) {
-        const names = [mesh && mesh.name, material && material.name].filter(Boolean).join(' ').toLowerCase();
+        const nodeNames = [];
+        let node = mesh;
+        while (node) {
+            if (node.name) nodeNames.push(node.name);
+            node = node.parent;
+        }
+        const names = nodeNames.concat(material && material.name ? [material.name] : []).join(' ').toLowerCase();
         const roles = config.materials || {};
         if (matchName(names, roles.paint)) return 'paint';
         if (matchName(names, roles.glass)) return 'glass';
@@ -309,6 +315,7 @@
         if (!config || !config.url) return Promise.resolve(null);
         const state = stateFor(id);
         if (state.status === 'loading' || state.status === 'queued') return state.promise;
+        if (state.status === 'ready') return Promise.resolve(state.template);
         state.status = 'idle';
         state.promise = null;
         state.template = null;
