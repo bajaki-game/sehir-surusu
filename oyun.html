@@ -5065,6 +5065,8 @@ const OzelArabalar = (() => {
             }
             kayit.renk = i;
             renkUygula();
+            // GLB materyalleri boyaMat'ten ayrı kopya olduğu için seçilen rengi gövdeye de uygula.
+            if (ozelAraba) oyuncuGorunumu();
             kayitKaydet();
             return true;
         }
