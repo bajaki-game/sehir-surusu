@@ -6208,9 +6208,29 @@ const OzelArabalar = (() => {
                     });
                 }
                 const jantOnizlemeOlcegi = 2.8;
-                const jantMerkezY = r * jantOnizlemeOlcegi + 0.08;
+                // Yalnızca ekranda görünen metal jant parçalarının gerçek alt/üst sınırını ölç.
+                // Lastik geometrisi gizli olduğundan yüksekliği lastik yarıçapından tahmin etme.
+                jantGorunumu.updateMatrixWorld(true);
+                const gorunenJantKutusu = new THREE.Box3();
+                const jantParcaKutusu = new THREE.Box3();
+                jantGorunumu.children.forEach(m => {
+                    if (!m.visible || !m.isMesh || !m.geometry) return;
+                    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+                    m.updateMatrix();
+                    jantParcaKutusu.copy(m.geometry.boundingBox).applyMatrix4(m.matrix);
+                    gorunenJantKutusu.union(jantParcaKutusu);
+                });
+                const jantMerkez = gorunenJantKutusu.isEmpty()
+                    ? new THREE.Vector3(0, 0, 0)
+                    : gorunenJantKutusu.getCenter(new THREE.Vector3());
+                const jantAltY = gorunenJantKutusu.isEmpty() ? -r * 0.72 : gorunenJantKutusu.min.y;
                 jantGorunumu.scale.multiplyScalar(jantOnizlemeOlcegi);
-                jantGorunumu.position.y = jantMerkezY;
+                jantGorunumu.position.set(
+                    -jantMerkez.x * jantOnizlemeOlcegi,
+                    0.035 - jantAltY * jantOnizlemeOlcegi,
+                    -jantMerkez.z * jantOnizlemeOlcegi
+                );
+                const jantMerkezY = jantMerkez.y * jantOnizlemeOlcegi + jantGorunumu.position.y;
                 grup.userData.jantMerkezY = jantMerkezY;
                 grup.add(jantGorunumu);
             } else {
@@ -9828,7 +9848,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 27;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 28;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {
