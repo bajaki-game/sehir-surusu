@@ -11554,6 +11554,8 @@ try{
   if(!materials.some(m=>m&&m.isMeshStandardMaterial))return;
   if(!o.geometry.attributes.uv2)o.geometry.setAttribute('uv2',o.geometry.attributes.uv.clone());
   materials.forEach(m=>{
+   // Keep the original asphalt and intersection materials untouched by the global AO pass.
+   if(m===yolMat||m===kavsakMat)return;
    if(m&&m.isMeshStandardMaterial&&!m.aoMap){m.aoMap=paintMaps.ao;m.aoMapIntensity=.28;m.needsUpdate=true;}
   });
   aoMeshes++;
