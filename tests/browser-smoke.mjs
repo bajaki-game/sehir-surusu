@@ -119,7 +119,9 @@ try {
 
   await page.waitForTimeout(15000);
   const wetRoadRoughness = await page.evaluate(() => typeof yolMat !== 'undefined' ? yolMat.roughness : null);
+  const wetIntersectionRoughness = await page.evaluate(() => typeof kavsakMat !== 'undefined' ? kavsakMat.roughness : null);
   check('Wet road becomes reflective/smooth', typeof wetRoadRoughness === 'number' && wetRoadRoughness < 0.5, 'road roughness: ' + wetRoadRoughness);
+  check('Intersection asphalt also becomes wet', typeof wetIntersectionRoughness === 'number' && Math.abs(wetIntersectionRoughness-wetRoadRoughness)<0.0001, 'road=' + wetRoadRoughness + ', intersection=' + wetIntersectionRoughness);
   await page.keyboard.press('Escape');
   await page.locator('#ayarBtn').click();
   await page.locator('#havaSecim [data-h="acik"]').click();
@@ -128,7 +130,9 @@ try {
   await page.waitForFunction(() => window.oyunDurduMu?.() === false, {timeout:30000});
   await page.waitForTimeout(14000);
   const dryRoadRoughness = await page.evaluate(() => typeof yolMat !== 'undefined' ? yolMat.roughness : null);
+  const dryIntersectionRoughness = await page.evaluate(() => typeof kavsakMat !== 'undefined' ? kavsakMat.roughness : null);
   check('Wetness fades gradually after rain stops', typeof dryRoadRoughness === 'number' && dryRoadRoughness < 0.4 && dryRoadRoughness >= wetRoadRoughness, 'wet=' + wetRoadRoughness + ', after-clear=' + dryRoadRoughness);
+  check('Intersection keeps the same drying response', typeof dryIntersectionRoughness === 'number' && Math.abs(dryIntersectionRoughness-dryRoadRoughness)<0.0001, 'road=' + dryRoadRoughness + ', intersection=' + dryIntersectionRoughness);
   await page.screenshot({path:path.join(OUT,'05-post-rain-road.png'),fullPage:false});
 
   await page.keyboard.press('Escape');

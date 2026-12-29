@@ -3334,7 +3334,9 @@ const OzelArabalar = (() => {
                 kavsakListe.push({ x: i * ARALIK, y: 0.03, z: j * ARALIK });
             }
         }
-        const kavsakMesh = cokluNesne(kavsakGeo, new THREE.MeshStandardMaterial({ map: kavsakDokusu(), roughnessMap: asfaltPuruz, roughness: 0.84, metalness: 0.08, envMapIntensity: 0.4 }), kavsakListe);
+        const kavsakMat = new THREE.MeshStandardMaterial({ map: kavsakDokusu(), roughnessMap: asfaltPuruz, roughness: 0.84, metalness: 0.08, envMapIntensity: 0.4 });
+        const yolYuzeyMatlari = [yolMat, kavsakMat];
+        const kavsakMesh = cokluNesne(kavsakGeo, kavsakMat, kavsakListe);
         if (kavsakMesh) kavsakMesh.userData.yatayYuzey = true;
 
         // ===================== BİNALAR =====================
@@ -8667,10 +8669,12 @@ const Gorevler = (() => {
         islakS += ((yagS > 0.05 ? 1 : 0) - islakS) * Math.min(1, dt * (yagS > 0.05 ? 0.2 : 0.0025));
         if (yagS < 0.002) yagS = 0; if (karS < 0.002) karS = 0; if (firtS < 0.002) firtS = 0;
 
-        // Yol: ıslakken parlak ve yansımalı, karda açık renkli
-        yolMat.roughness = 0.84 - 0.52 * islakS;
-        yolMat.envMapIntensity = 0.4 + 0.55 * islakS;
-        yolMat.emissive.setRGB(0.5, 0.53, 0.58).multiplyScalar(karS * 0.5 * (0.25 + 0.75 * gunduzluk));
+        // Yol ve kavşak asfaltı aynı ıslaklık/kar tepkisini paylaşır.
+        yolYuzeyMatlari.forEach(mat => {
+            mat.roughness = 0.84 - 0.52 * islakS;
+            mat.envMapIntensity = 0.4 + 0.55 * islakS;
+            mat.emissive.setRGB(0.5, 0.53, 0.58).multiplyScalar(karS * 0.5 * (0.25 + 0.75 * gunduzluk));
+        });
 
         // Damlalar ve kar taneleri
         const kam = camera.position;
@@ -9313,7 +9317,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 27;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 28;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {
