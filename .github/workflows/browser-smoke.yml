@@ -22,15 +22,23 @@ jobs:
       - name: Prepare game runtime from installer package
         run: |
           unzip -q Sehir_Surusu_Kurulum.zip -d /tmp/sehir-surusu-installer
-          test -f /tmp/sehir-surusu-installer/app/three.min.js
-          cp oyun.html /tmp/sehir-surusu-installer/app/oyun.html
+          echo "Installer archive layout:"
+          find /tmp/sehir-surusu-installer -maxdepth 5 -type f | head -n 100
+          THREE_FILE="$(find /tmp/sehir-surusu-installer -type f -name three.min.js -print -quit)"
+          if [ -z "$THREE_FILE" ]; then
+            echo "::error::three.min.js was not found inside the installer archive"
+            exit 1
+          fi
+          APP_DIR="$(dirname "$THREE_FILE")"
+          test -f "$APP_DIR/main.js"
+          cp oyun.html "$APP_DIR/oyun.html"
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
       - name: Install Playwright Chromium
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
       - name: Launch and play-test the game
         env:
-          APP_DIR: /tmp/sehir-surusu-installer/app
           TEST_OUTPUT_DIR: test-results
         run: node tests/browser-smoke.mjs
       - name: Upload browser screenshots and test report
