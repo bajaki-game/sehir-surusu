@@ -8663,7 +8663,8 @@ const Gorevler = (() => {
         const [hy, hk, hf] = HAVA_HEDEF[havaSimdi];
         const k = Math.min(1, dt * 0.35);
         yagS += (hy - yagS) * k; karS += (hk - karS) * k; firtS += (hf - firtS) * k;
-        islakS += ((yagS > 0.05 ? 1 : 0) - islakS) * Math.min(1, dt * (yagS > 0.05 ? 0.2 : 0.03));
+        // Yağmur sonrası asfaltın aniden kurumaması için uzun, sabit kuruma eğrisi.
+        islakS += ((yagS > 0.05 ? 1 : 0) - islakS) * Math.min(1, dt * (yagS > 0.05 ? 0.2 : 0.0025));
         if (yagS < 0.002) yagS = 0; if (karS < 0.002) karS = 0; if (firtS < 0.002) firtS = 0;
 
         // Yol: ıslakken parlak ve yansımalı, karda açık renkli
@@ -11324,7 +11325,7 @@ try {
  }
  const nativeRender=renderer.render.bind(renderer);
  function renderReflection(){
-  if(!G.systems.planarReflections||!puddles.length||wet()<.12){puddles.forEach(p=>p.visible=false);return;}
+  if(!G.systems.planarReflections||!puddles.length||wet()<.025){puddles.forEach(p=>p.visible=false);return;}
   const every=quality()==='high'?2:(quality()==='medium'?4:8);
   if(frame-reflectFrame<every||!updateMirrorCamera())return;
   reflectFrame=frame;const old=renderer.getRenderTarget?renderer.getRenderTarget():null,vis=puddles.map(p=>p.visible);
@@ -11404,7 +11405,7 @@ try {
   if(typeof gunes!=='undefined'&&gunes.position)skyU.sun.value.copy(gunes.position).normalize();
   if(leaves){leaves.position.copy(typeof carGroup!=='undefined'?carGroup.position:camera.position);leaves.material.uniforms.uTime.value=elapsed;}
   if(frame-lastScan>180){scanFoliage();lastScan=frame;}
-  if(puddles.length){movePuddles();puddles.forEach(p=>{p.material.uniforms.uTime.value=elapsed;if(wet()<.12)p.visible=false;});}
+  if(puddles.length){movePuddles();puddles.forEach(p=>{p.material.uniforms.uTime.value=elapsed;if(wet()<.025)p.visible=false;});}
   setReflectQuality();
   const baseFov=camera.fov,extra=Math.min(2.6,speedNow()*.018)+(nitroNow()?1.2:0);
   camera.fov=clamp(baseFov+extra,55,92);camera.updateProjectionMatrix();
