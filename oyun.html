@@ -11594,5 +11594,220 @@ try{
 })();
 </script>
 
+<script>
+/* SEHIR SURUSU - PBR / DISPLACEMENT / AO UPGRADE v1
+   Procedural texture maps, tessellated road displacement and a small skeletal vehicle detail.
+   Blender is an authoring tool; this project currently contains no Blender/GLB model asset. */
+(function(){
+'use strict';
+if(window.SEHIR_SURFACE_UPGRADE)return;
+const U=window.SEHIR_SURFACE_UPGRADE={active:false,systems:{
+ displacement:false,blenderPipeline:false,proceduralNoise:false,normalMap:false,pbr:false,
+ shadowMap:false,ambientOcclusion:false,atmosphericScattering:false,skeletalAnimation:false,
+ particleSystem:false,instancing:false,colorGrading:false,texture:false
+}};
+try{
+ if(typeof THREE==='undefined'||typeof scene==='undefined'||typeof camera==='undefined'||typeof renderer==='undefined')throw Error('Three.js scene unavailable.');
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const G=window.SEHIR_GFX||(window.SEHIR_GFX={systems:{}});
+ G.systems=G.systems||{};
+ const maxAniso=renderer.capabilities&&renderer.capabilities.getMaxAnisotropy?renderer.capabilities.getMaxAnisotropy():4;
+
+ // Repeatable tileable fractal value-noise maps: height, tangent-space normal, roughness and AO.
+ function makeNoiseMaps(size,seed){
+  let state=seed>>>0;
+  const rand=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
+  const levels=[4,8,16,32,64].map(n=>{const a=new Float32Array(n*n);for(let i=0;i<a.length;i++)a[i]=rand();return{n,a};});
+  const smooth=t=>t*t*(3-2*t);
+  function sample(level,x,y){
+   const n=level.n,fx=x*n,fy=y*n,ix=Math.floor(fx),iy=Math.floor(fy),tx=smooth(fx-ix),ty=smooth(fy-iy);
+   const at=(xx,yy)=>level.a[((yy%n)+n)%n*n+(((xx%n)+n)%n)];
+   const a=at(ix,iy),b=at(ix+1,iy),c=at(ix,iy+1),d=at(ix+1,iy+1);
+   return (a+(b-a)*tx)*(1-ty)+(c+(d-c)*tx)*ty;
+  }
+  const heightCanvas=document.createElement('canvas'),normalCanvas=document.createElement('canvas'),roughCanvas=document.createElement('canvas'),aoCanvas=document.createElement('canvas');
+  [heightCanvas,normalCanvas,roughCanvas,aoCanvas].forEach(c=>{c.width=size;c.height=size;});
+  const hctx=heightCanvas.getContext('2d'),nctx=normalCanvas.getContext('2d'),rctx=roughCanvas.getContext('2d'),actx=aoCanvas.getContext('2d');
+  const hd=hctx.createImageData(size,size),nd=nctx.createImageData(size,size),rd=rctx.createImageData(size,size),ad=actx.createImageData(size,size);
+  const heights=new Float32Array(size*size);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+   const u=x/size,v=y/size,i=y*size+x;
+   const value=sample(levels[0],u,v)*.34+sample(levels[1],u,v)*.27+sample(levels[2],u,v)*.19+sample(levels[3],u,v)*.13+sample(levels[4],u,v)*.07;
+   heights[i]=value;
+   const g=Math.round(36+value*188),p=i*4;
+   hd.data[p]=hd.data[p+1]=hd.data[p+2]=g;hd.data[p+3]=255;
+   const rgh=Math.round(105+value*115);
+   rd.data[p]=rd.data[p+1]=rd.data[p+2]=rgh;rd.data[p+3]=255;
+   const edge=Math.min(x,y,size-1-x,size-1-y)/(size*.12);
+   const ao=Math.round(clamp(190+value*35+smooth(clamp(edge,0,1))*30,0,255));
+   ad.data[p]=ad.data[p+1]=ad.data[p+2]=ao;ad.data[p+3]=255;
+  }
+  const strength=.9;
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+   const i=y*size+x,l=y*size+(x-1+size)%size,r=y*size+(x+1)%size,t=((y-1+size)%size)*size+x,b=((y+1)%size)*size+x;
+   const dx=(heights[r]-heights[l])*strength*8,dy=(heights[b]-heights[t])*strength*8;
+   const nx=-dx,ny=-dy,nz=1,len=Math.hypot(nx,ny,nz),p=i*4;
+   nd.data[p]=Math.round((nx/len*.5+.5)*255);
+   nd.data[p+1]=Math.round((ny/len*.5+.5)*255);
+   nd.data[p+2]=Math.round((nz/len*.5+.5)*255);
+   nd.data[p+3]=255;
+  }
+  hctx.putImageData(hd,0,0);nctx.putImageData(nd,0,0);rctx.putImageData(rd,0,0);actx.putImageData(ad,0,0);
+  const texture=canvas=>{
+   const t=new THREE.CanvasTexture(canvas);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=maxAniso;
+   if(THREE.LinearEncoding!==undefined)t.encoding=THREE.LinearEncoding;
+   t.needsUpdate=true;return t;
+  };
+  return{height:texture(heightCanvas),normal:texture(normalCanvas),roughness:texture(roughCanvas),ao:texture(aoCanvas)};
+ }
+ const asphaltMaps=makeNoiseMaps(256,48271);
+ const paintMaps=makeNoiseMaps(128,9157);
+ U.systems.proceduralNoise=true;U.systems.texture=true;U.systems.normalMap=true;
+
+ // Give the road enough vertices for real displacement mapping; preserve its original orientation and UV tiling.
+ let densified=0;
+ function densifyRoad(mesh){
+  if(!mesh||!mesh.geometry||mesh.geometry.userData&&mesh.geometry.userData.sehirDisplaced)return;
+  const p=mesh.geometry.parameters;
+  if(!p||!p.width||!p.height)return;
+  mesh.geometry.computeBoundingBox();
+  const box=mesh.geometry.boundingBox;
+  const alongX=(box.max.x-box.min.x)>(box.max.z-box.min.z);
+  const wSeg=Math.max(6,Math.ceil(p.width/1.5));
+  const hSeg=Math.min(420,Math.max(24,Math.ceil(p.height/3.5)));
+  const geo=new THREE.PlaneGeometry(p.width,p.height,wSeg,hSeg);
+  geo.rotateX(-Math.PI/2);
+  if(alongX)geo.rotateY(Math.PI/2);
+  const uv=geo.attributes.uv;
+  for(let i=0;i<uv.count;i++)uv.setY(i,uv.getY(i)*p.height/24);
+  geo.computeVertexNormals();geo.computeBoundingSphere();geo.userData=geo.userData||{};geo.userData.sehirDisplaced=true;
+  const old=mesh.geometry;mesh.geometry=geo;old.dispose();densified++;
+ }
+ if(typeof yolMat!=='undefined'){
+  const roadMaterials=[yolMat];
+  if(typeof kavsakMesh!=='undefined'&&kavsakMesh&&kavsakMesh.material)roadMaterials.push(kavsakMesh.material);
+  roadMaterials.forEach(m=>{
+   if(!m)return;
+   m.normalMap=asphaltMaps.normal;m.normalScale.set(.72,.72);
+   m.bumpMap=asphaltMaps.height;m.bumpScale=.035;
+   m.roughnessMap=asphaltMaps.roughness;
+   m.aoMap=asphaltMaps.ao;m.aoMapIntensity=.38;
+   m.displacementMap=asphaltMaps.height;m.displacementScale=.024;m.displacementBias=-.012;
+   m.roughness=.76;m.metalness=.12;m.envMapIntensity=Math.max(m.envMapIntensity||0,.5);
+   m.needsUpdate=true;
+  });
+  scene.traverse(o=>{if(o.isMesh&&o.material===yolMat)densifyRoad(o);});
+  U.systems.displacement=densified>0;
+  U.systems.ambientOcclusion=true;
+  U.systems.pbr=true;
+ }
+
+ // AO maps require a second UV channel. Create it only for meshes that already have valid UVs.
+ let aoMeshes=0;
+ scene.traverse(o=>{
+  if(!o.isMesh||!o.geometry||!o.geometry.attributes||!o.geometry.attributes.uv)return;
+  const materials=Array.isArray(o.material)?o.material:[o.material];
+  if(!materials.some(m=>m&&m.isMeshStandardMaterial))return;
+  if(!o.geometry.attributes.uv2)o.geometry.setAttribute('uv2',o.geometry.attributes.uv.clone());
+  materials.forEach(m=>{
+   if(m&&m.isMeshStandardMaterial&&!m.aoMap){m.aoMap=paintMaps.ao;m.aoMapIntensity=.28;m.needsUpdate=true;}
+  });
+  aoMeshes++;
+ });
+ if(aoMeshes>0)U.systems.ambientOcclusion=true;
+
+ // Fine procedural normal/roughness maps add clearcoat-level surface response to UV-mapped PBR body parts.
+ function enhancePbrMaterial(m,kind){
+  if(!m||!m.isMeshStandardMaterial)return;
+  if(kind==='body'||kind==='chrome'||kind==='glass'){
+   m.normalMap=paintMaps.normal;
+   m.normalScale.set(kind==='body'?.11:.045,kind==='body'?.11:.045);
+   m.roughnessMap=paintMaps.roughness;
+   m.roughness=Math.min(m.roughness||.3,kind==='body'?.24:.18);
+   if(m.envMapIntensity!==undefined)m.envMapIntensity=Math.max(m.envMapIntensity||0,kind==='glass'?1.18:.95);
+   m.needsUpdate=true;
+  }
+ }
+ if(typeof boyaMat!=='undefined'&&boyaMat){
+  boyaMat.clearcoat=1;boyaMat.clearcoatRoughness=.045;boyaMat.metalness=Math.max(boyaMat.metalness||0,.6);
+  enhancePbrMaterial(boyaMat,'body');
+ }
+ if(typeof arabaMalzemeleri!=='undefined')Object.keys(arabaMalzemeleri).forEach(k=>{
+  const kind=k==='cam'?'glass':(k==='krom'||k==='jant'?'chrome':'body');
+  enhancePbrMaterial(arabaMalzemeleri[k],kind);
+ });
+ U.systems.pbr=true;
+
+ // Keep the current high-quality shadow-map pipeline intact and report its actual state.
+ U.systems.shadowMap=!!(renderer.shadowMap&&renderer.shadowMap.enabled);
+ if(renderer.shadowMap){renderer.shadowMap.type=THREE.PCFSoftShadowMap;}
+ U.systems.atmosphericScattering=!!(G.systems&&G.systems.atmosphericScattering);
+ U.systems.particleSystem=!!(G.systems&&G.systems.particles);
+ U.systems.instancing=!!(THREE.InstancedMesh);
+ U.systems.colorGrading=!!(G.systems&&G.systems.colorGrading);
+
+ // A small, visible rigged roof aerial uses a real Three.js SkinnedMesh/Skeleton and follows vehicle speed/turning.
+ let rigBones=[],rigHolder=null;
+ function createAerial(){
+  if(typeof carGroup==='undefined'||!THREE.SkinnedMesh||!THREE.Skeleton||!THREE.Bone)return;
+  const holder=new THREE.Group();holder.name='SehirGFX_RiggedAerialRoot';holder.position.set(0,1.46,-.7);
+  const height=.78,segments=20,radial=8;
+  const geo=new THREE.CylinderGeometry(.014,.025,height,radial,segments,true);geo.translate(0,height/2,0);
+  const pos=geo.attributes.position,indices=[],weights=[];
+  for(let i=0;i<pos.count;i++){
+   const y=clamp(pos.getY(i)/height,0,1)*4,lo=Math.min(3,Math.floor(y)),blend=y-lo;
+   indices.push(lo,lo+1,0,0);weights.push(1-blend,blend,0,0);
+  }
+  geo.setAttribute('skinIndex',new THREE.BufferAttribute(new Uint16Array(indices),4));
+  geo.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));
+  const mat=new THREE.MeshStandardMaterial({color:0x252a30,metalness:.9,roughness:.2});
+  const skinned=new THREE.SkinnedMesh(geo,mat);skinned.name='SehirGFX_SkeletalAerial';skinned.frustumCulled=false;
+  const bones=[];
+  for(let i=0;i<5;i++){const bone=new THREE.Bone();bone.name='AerialBone_'+i;if(i===0)skinned.add(bone);else{bone.position.y=height/4;bones[i-1].add(bone);}bones.push(bone);}
+  skinned.add(bones[0]);skinned.bind(new THREE.Skeleton(bones));holder.add(skinned);
+  const base=new THREE.Mesh(new THREE.CylinderGeometry(.055,.065,.035,12),new THREE.MeshStandardMaterial({color:0x70777f,metalness:1,roughness:.18}));
+  base.position.y=.018;holder.add(base);
+  const tip=new THREE.Mesh(new THREE.SphereGeometry(.035,10,8),new THREE.MeshStandardMaterial({color:0xff3030,emissive:0x3a0000,metalness:.3,roughness:.2}));
+  tip.position.y=height;tip.castShadow=true;bones[4].add(tip);
+  carGroup.add(holder);rigBones=bones;rigHolder=holder;
+ }
+ try{createAerial();if(rigBones.length)U.systems.skeletalAnimation=true;}catch(e){console.warn('[SehirSurface] Skeletal detail skipped:',e);}
+
+ // Blender workflow bridge: only import actual Blender-exported GLB files when a matching GLTFLoader is present.
+ const Loader=THREE.GLTFLoader||window.GLTFLoader;
+ U.systems.blenderPipeline=!!Loader;
+ U.loadBlenderGLB=function(url,parent){
+  const Current=THREE.GLTFLoader||window.GLTFLoader;
+  if(!Current)return Promise.reject(new Error('Bu projede GLTFLoader bulunmuyor. Blender modelini .glb olarak aktarmak için uyumlu GLTFLoader ve model dosyası gerekiyor.'));
+  return new Promise((resolve,reject)=>{
+   try{new Current().load(url,result=>{const root=result.scene||result.scenes&&result.scenes[0];if(!root){reject(new Error('GLB scene not found'));return;}(parent||scene).add(root);if(result.animations&&result.animations.length){const mixer=new THREE.AnimationMixer(root);result.animations.forEach(clip=>mixer.clipAction(clip).play());U.lastBlenderMixer=mixer;}resolve(result);},undefined,reject);}catch(e){reject(e);}
+  });
+ };
+
+ // Advance the rig only on the gameplay camera render; all existing render/post-processing hooks remain chained.
+ const previousRender=renderer.render.bind(renderer);
+ let lastTime=performance.now();
+ renderer.render=function(renderScene,renderCamera){
+  if(renderScene===scene&&renderCamera===camera&&rigBones.length){
+   const now=performance.now(),dt=Math.min(.05,Math.max(0,(now-lastTime)/1000));lastTime=now;
+   const sp=typeof speed==='number'?speed:0;
+   const bend=clamp(sp/42,-1,1);
+   const steer=typeof direksiyon==='number'?direksiyon:0;
+   for(let i=1;i<rigBones.length;i++){
+    const t=i/(rigBones.length-1);
+    rigBones[i].rotation.x=-bend*.24*t;
+    rigBones[i].rotation.z=steer*.10*t;
+   }
+  }
+  return previousRender(renderScene,renderCamera);
+ };
+ U.active=true;
+ console.info('[SehirSurface] Surface package loaded',U);
+}catch(e){
+ U.error=String(e&&e.message||e);console.error('[SehirSurface] Initialization failed',e);
+}
+})();
+</script>
+
 </body>
 </html>
