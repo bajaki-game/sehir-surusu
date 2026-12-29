@@ -80,7 +80,7 @@ try {
   }));
   check('Three.js loads', !!initial.threeRevision, JSON.stringify(initial));
   check('WebGL canvas created', initial.canvasCount >= 2 && !!initial.mainCanvas, JSON.stringify(initial));
-  check('Main menu version matches release', initial.version === 'Sürüm 27', initial.version);
+  check('Main menu version matches release', initial.version === 'Sürüm 28', initial.version);
   check('Graphics module initializes', initial.gfxActive === true, JSON.stringify({active:initial.gfxActive,error:initial.gfxError,systems:initial.graphics}));
 
   await page.locator('#ayarBtn').click();
@@ -106,33 +106,83 @@ try {
 
   await page.locator('#baslaBtn').click();
   await page.waitForFunction(() => window.oyunDurduMu?.() === false, undefined, {timeout:30000});
+  await page.mouse.click(800,600);
+  await page.evaluate(() => {
+    window.__smokeKeyTrace = [];
+    window.addEventListener('keydown', e => window.__smokeKeyTrace.push({key:e.key,target:e.target?.tagName,active:document.activeElement?.tagName}), true);
+  });
+  const startState = await page.evaluate(() => ({
+    paused:window.oyunDurduMu?.(),
+    map:!!window.haritaAcik,
+    key:typeof keys !== 'undefined' ? keys.w : null,
+    speed:typeof speed !== 'undefined' ? speed : null,
+    x:typeof carGroup !== 'undefined' ? carGroup.position.x : null,
+    z:typeof carGroup !== 'undefined' ? carGroup.position.z : null,
+    active:document.activeElement?.tagName || ''
+  }));
   await page.keyboard.down('w');
+  await page.waitForTimeout(500);
+  const keyDownState = await page.evaluate(() => ({
+    key:typeof keys !== 'undefined' ? keys.w : null,
+    speed:typeof speed !== 'undefined' ? speed : null,
+    x:typeof carGroup !== 'undefined' ? carGroup.position.x : null,
+    z:typeof carGroup !== 'undefined' ? carGroup.position.z : null,
+    simTime:typeof havaZamani !== 'undefined' ? havaZamani : null,
+    trace:window.__smokeKeyTrace || []
+  }));
   await page.waitForTimeout(2200);
   await page.keyboard.up('w');
+  const driveState = await page.evaluate(() => ({
+    key:typeof keys !== 'undefined' ? keys.w : null,
+    speed:typeof speed !== 'undefined' ? speed : null,
+    x:typeof carGroup !== 'undefined' ? carGroup.position.x : null,
+    z:typeof carGroup !== 'undefined' ? carGroup.position.z : null,
+    simTime:typeof havaZamani !== 'undefined' ? havaZamani : null
+  }));
   const speedAfterDrive = await page.locator('#speedDisplay').innerText();
   const speedValue = Number(String(speedAfterDrive).replace(',','.').replace(/[^\d.-]/g,''));
-  check('Game starts and unpauses', await page.evaluate(() => window.oyunDurduMu?.() === false));
-  check('W key produces movement', Number.isFinite(speedValue) && speedValue > 0, 'speed display: ' + speedAfterDrive);
+  const movedDistance = startState.x !== null && driveState.x !== null
+    ? Math.hypot(driveState.x-startState.x,driveState.z-startState.z) : 0;
+  check('Game starts and unpauses', startState.paused === false, JSON.stringify(startState));
+  check('W key reaches gameplay input', keyDownState.key === true, JSON.stringify({startState,keyDownState}));
+  check('W key produces movement', (Number(driveState.speed)||0) > 0.1 || movedDistance > 0.05, JSON.stringify({speedAfterDrive,driveState,movedDistance}));
   await page.keyboard.press('c');
   await page.keyboard.press('r');
   await page.screenshot({path:path.join(OUT,'04-driving.png'),fullPage:false});
 
-  await page.waitForTimeout(15000);
-  const wetRoadRoughness = await page.evaluate(() => typeof yolMat !== 'undefined' ? yolMat.roughness : null);
-  const wetIntersectionRoughness = await page.evaluate(() => typeof kavsakMat !== 'undefined' ? kavsakMat.roughness : null);
-  check('Wet road becomes reflective/smooth', typeof wetRoadRoughness === 'number' && wetRoadRoughness < 0.5, 'road roughness: ' + wetRoadRoughness);
-  check('Intersection asphalt also becomes wet', typeof wetIntersectionRoughness === 'number' && Math.abs(wetIntersectionRoughness-wetRoadRoughness)<0.0001, 'road=' + wetRoadRoughness + ', intersection=' + wetIntersectionRoughness);
+  // Wait for the simulation's wetness state, not wall-clock time; software rendering can slow frames.
+  await page.waitForFunction(() => typeof islakS === 'number' && islakS >= 0.9, undefined, {timeout:180000});
+  const wetState = await page.evaluate(() => ({
+    wetness:typeof islakS !== 'undefined' ? islakS : null,
+    rain:typeof yagS !== 'undefined' ? yagS : null,
+    road:typeof yolMat !== 'undefined' ? yolMat.roughness : null,
+    intersection:typeof kavsakMat !== 'undefined' ? kavsakMat.roughness : null,
+    simTime:typeof havaZamani !== 'undefined' ? havaZamani : null
+  }));
+  const wetRoadRoughness = wetState.road;
+  const wetIntersectionRoughness = wetState.intersection;
+  check('Rain wets road to stable level', typeof wetRoadRoughness === 'number' && wetRoadRoughness < 0.4 && wetState.wetness >= 0.9, JSON.stringify(wetState));
+  check('Intersection asphalt also becomes wet', typeof wetIntersectionRoughness === 'number' && Math.abs(wetIntersectionRoughness-wetRoadRoughness)<0.0001, JSON.stringify(wetState));
   await page.keyboard.press('Escape');
   await page.locator('#ayarBtn').click();
   await page.locator('#havaSecim [data-h="acik"]').click();
   await page.locator('#ayarEkran .geri').click();
   await page.locator('#baslaBtn').click();
   await page.waitForFunction(() => window.oyunDurduMu?.() === false, {timeout:30000});
-  await page.waitForTimeout(14000);
-  const dryRoadRoughness = await page.evaluate(() => typeof yolMat !== 'undefined' ? yolMat.roughness : null);
-  const dryIntersectionRoughness = await page.evaluate(() => typeof kavsakMat !== 'undefined' ? kavsakMat.roughness : null);
-  check('Wetness fades gradually after rain stops', typeof dryRoadRoughness === 'number' && dryRoadRoughness < 0.4 && dryRoadRoughness >= wetRoadRoughness, 'wet=' + wetRoadRoughness + ', after-clear=' + dryRoadRoughness);
-  check('Intersection keeps the same drying response', typeof dryIntersectionRoughness === 'number' && Math.abs(dryIntersectionRoughness-dryRoadRoughness)<0.0001, 'road=' + dryRoadRoughness + ', intersection=' + dryIntersectionRoughness);
+  await page.waitForFunction(() => typeof yagS === 'number' && yagS < 0.05, undefined, {timeout:120000});
+  const wetnessAfterRainStops = await page.evaluate(() => islakS);
+  await page.waitForFunction(previous => typeof islakS === 'number' && islakS <= previous - 0.015, wetnessAfterRainStops, {timeout:120000});
+  const dryState = await page.evaluate(() => ({
+    wetness:typeof islakS !== 'undefined' ? islakS : null,
+    rain:typeof yagS !== 'undefined' ? yagS : null,
+    road:typeof yolMat !== 'undefined' ? yolMat.roughness : null,
+    intersection:typeof kavsakMat !== 'undefined' ? kavsakMat.roughness : null,
+    simTime:typeof havaZamani !== 'undefined' ? havaZamani : null
+  }));
+  const dryRoadRoughness = dryState.road;
+  const dryIntersectionRoughness = dryState.intersection;
+  check('Wetness fades gradually after rain stops', dryState.wetness < wetState.wetness && dryRoadRoughness > wetRoadRoughness && dryRoadRoughness < 0.42, JSON.stringify({wetState,dryState}));
+  check('Intersection keeps the same drying response', typeof dryIntersectionRoughness === 'number' && Math.abs(dryIntersectionRoughness-dryRoadRoughness)<0.0001, JSON.stringify(dryState));
   await page.screenshot({path:path.join(OUT,'05-post-rain-road.png'),fullPage:false});
 
   await page.keyboard.press('Escape');
@@ -153,9 +203,15 @@ try {
   const report = {
     ok:failures.length===0,
     appRoot:ROOT,
-    version:'27',
+    version:'28',
     initial,
     speedAfterDrive,
+    startState,
+    keyDownState,
+    driveState,
+    movedDistance,
+    wetState,
+    dryState,
     wetRoadRoughness,
     dryRoadRoughness,
     checks,
