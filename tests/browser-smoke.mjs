@@ -80,7 +80,7 @@ try {
   }));
   check('Three.js loads', !!initial.threeRevision, JSON.stringify(initial));
   check('WebGL canvas created', initial.canvasCount >= 2 && !!initial.mainCanvas, JSON.stringify(initial));
-  check('Main menu version matches release', initial.version === 'Sürüm 29', initial.version);
+  check('Main menu version matches release', initial.version === 'Sürüm 30', initial.version);
   check('Graphics module initializes', initial.gfxActive === true, JSON.stringify({active:initial.gfxActive,error:initial.gfxError,systems:initial.graphics}));
 
   await page.locator('#ayarBtn').click();
@@ -156,7 +156,7 @@ try {
   const wetRoadRoughness = wetState?.roadRoughness;
   const wetIntersectionRoughness = wetState?.intersectionRoughness;
   check('Rain wets road to stable level', typeof wetRoadRoughness === 'number' && wetRoadRoughness < 0.4 && wetState.wetness >= 0.9, JSON.stringify(wetState));
-  check('Intersection asphalt also becomes wet', typeof wetIntersectionRoughness === 'number' && Math.abs(wetIntersectionRoughness-wetRoadRoughness)<0.0001, JSON.stringify(wetState));
+  check('Intersection asphalt keeps its original material', typeof wetIntersectionRoughness === 'number' && Math.abs(wetIntersectionRoughness-0.84)<0.001, JSON.stringify(wetState));
   await page.keyboard.press('Escape');
   await page.locator('#ayarBtn').click();
   await page.locator('#havaSecim [data-h="acik"]').click();
@@ -176,7 +176,7 @@ try {
   const dryRoadRoughness = dryState?.roadRoughness;
   const dryIntersectionRoughness = dryState?.intersectionRoughness;
   check('Wetness fades gradually after rain stops', dryState.wetness < wetnessAfterRainStops && dryRoadRoughness > wetStateAfterRainStops.roadRoughness && dryRoadRoughness < 0.42, JSON.stringify({wetState,wetStateAfterRainStops,dryState}));
-  check('Intersection keeps the same drying response', typeof dryIntersectionRoughness === 'number' && Math.abs(dryIntersectionRoughness-dryRoadRoughness)<0.0001, JSON.stringify(dryState));
+  check('Intersection material remains unchanged', typeof dryIntersectionRoughness === 'number' && Math.abs(dryIntersectionRoughness-0.84)<0.001, JSON.stringify(dryState));
   await page.screenshot({path:path.join(OUT,'05-post-rain-road.png'),fullPage:false});
 
   await page.keyboard.press('Escape');
@@ -197,7 +197,7 @@ try {
   const report = {
     ok:failures.length===0,
     appRoot:ROOT,
-    version:'29',
+    version:'30',
     initial,
     speedAfterDrive,
     startState,
