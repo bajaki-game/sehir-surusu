@@ -164,8 +164,9 @@ try {
   await page.locator('#baslaBtn').click();
   await page.waitForFunction(() => window.oyunDurduMu?.() === false, {timeout:30000});
   await page.waitForFunction(() => { const s=window.sehirHavaDurumuDurum?.(); return !!s && s.rain < 0.05; }, undefined, {timeout:120000});
-  const wetnessAfterRainStops = await page.evaluate(() => window.sehirHavaDurumuDurum?.().wetness);
-  const dryStartSimTime = await page.evaluate(() => window.sehirHavaDurumuDurum?.().simTime || 0);
+  const wetStateAfterRainStops = await page.evaluate(() => window.sehirHavaDurumuDurum?.() || null);
+  const wetnessAfterRainStops = wetStateAfterRainStops?.wetness;
+  const dryStartSimTime = wetStateAfterRainStops?.simTime || 0;
   // Yağmur damlalarının kuyruğu söndükten sonra asfaltın kuruma eğrisini ayrı ölç.
   await page.waitForFunction(start => {
     const s=window.sehirHavaDurumuDurum?.();
@@ -174,7 +175,7 @@ try {
   const dryState = await page.evaluate(() => window.sehirHavaDurumuDurum?.() || null);
   const dryRoadRoughness = dryState?.roadRoughness;
   const dryIntersectionRoughness = dryState?.intersectionRoughness;
-  check('Wetness fades gradually after rain stops', dryState.wetness < wetState.wetness && dryRoadRoughness > wetRoadRoughness && dryRoadRoughness < 0.42, JSON.stringify({wetState,dryState}));
+  check('Wetness fades gradually after rain stops', dryState.wetness < wetnessAfterRainStops && dryRoadRoughness > wetStateAfterRainStops.roadRoughness && dryRoadRoughness < 0.42, JSON.stringify({wetState,wetStateAfterRainStops,dryState}));
   check('Intersection keeps the same drying response', typeof dryIntersectionRoughness === 'number' && Math.abs(dryIntersectionRoughness-dryRoadRoughness)<0.0001, JSON.stringify(dryState));
   await page.screenshot({path:path.join(OUT,'05-post-rain-road.png'),fullPage:false});
 
@@ -204,6 +205,7 @@ try {
     driveState,
     movedDistance,
     wetState,
+    wetStateAfterRainStops,
     dryState,
     wetRoadRoughness,
     dryRoadRoughness,
