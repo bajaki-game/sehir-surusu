@@ -65,7 +65,7 @@ try {
   const response = await page.goto('http://127.0.0.1:4173/oyun.html', {waitUntil:'domcontentloaded',timeout:120000});
   check('HTML responds successfully', response && response.status() === 200, String(response?.status()));
   await page.waitForSelector('#menu #baslaBtn', {state:'visible',timeout:120000});
-  await page.waitForFunction(() => !!window.THREE && document.querySelector('canvas')?.width > 0, {timeout:120000});
+  await page.waitForFunction(() => !!window.THREE && document.querySelector('canvas')?.width > 0, undefined, {timeout:120000});
   await page.screenshot({path:path.join(OUT,'01-main-menu.png'),fullPage:false});
   const initial = await page.evaluate(() => ({
     title:document.title,
@@ -105,7 +105,7 @@ try {
   await page.locator('#anaEkran').waitFor({state:'visible'});
 
   await page.locator('#baslaBtn').click();
-  await page.waitForFunction(() => window.oyunDurduMu?.() === false, {timeout:30000});
+  await page.waitForFunction(() => window.oyunDurduMu?.() === false, undefined, {timeout:30000});
   await page.keyboard.down('w');
   await page.waitForTimeout(2200);
   await page.keyboard.up('w');
