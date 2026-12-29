@@ -8467,6 +8467,8 @@ const Gorevler = (() => {
     let havaModu = 'otomatik', havaSimdi = 'acik', havaSayac = 50 + Math.random() * 60;
     try { const k = localStorage.getItem(HAVA_ANAHTAR); if (k === 'otomatik' || HAVA_HEDEF[k]) havaModu = k; } catch (e) {}
     let yagS = 0, karS = 0, firtS = 0, islakS = 0, simsek = 0, simsekSayac = 6, gokGuruSayac = -1, havaZamani = 0;
+    // Salt okunur hava durumu telemetrisi: görsel davranışı değiştirmez.
+    window.sehirHavaDurumuDurum = () => ({ mode: havaModu, current: havaSimdi, rain: yagS, snow: karS, storm: firtS, wetness: islakS, simTime: havaZamani, roadRoughness: yolMat.roughness, intersectionRoughness: kavsakMat.roughness });
     const SIS_YAKIN0 = scene.fog.near;
     let sisTaban = scene.fog.far, sisSon = scene.fog.far;
     const havaGri = new THREE.Color(), havaBeyaz = new THREE.Color(1, 1, 1);
@@ -9317,7 +9319,7 @@ const Gorevler = (() => {
     document.body.appendChild(menu);
 
     const ekranlar = ['anaEkran', 'ayarEkran', 'sesEkran', 'nasilEkran', 'garajEkran', 'sonucEkran', 'cokEkran'];
-    const OYUN_SURUMU = 28;   // surum.json ile aynı olmalı
+    const OYUN_SURUMU = 29;   // surum.json ile aynı olmalı
     document.getElementById('surumYazi').textContent = 'Sürüm ' + OYUN_SURUMU;
 
     function ekranGoster(id) {

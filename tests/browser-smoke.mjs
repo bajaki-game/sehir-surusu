@@ -80,7 +80,7 @@ try {
   }));
   check('Three.js loads', !!initial.threeRevision, JSON.stringify(initial));
   check('WebGL canvas created', initial.canvasCount >= 2 && !!initial.mainCanvas, JSON.stringify(initial));
-  check('Main menu version matches release', initial.version === 'Sürüm 28', initial.version);
+  check('Main menu version matches release', initial.version === 'Sürüm 29', initial.version);
   check('Graphics module initializes', initial.gfxActive === true, JSON.stringify({active:initial.gfxActive,error:initial.gfxError,systems:initial.graphics}));
 
   await page.locator('#ayarBtn').click();
@@ -151,16 +151,10 @@ try {
   await page.screenshot({path:path.join(OUT,'04-driving.png'),fullPage:false});
 
   // Wait for the simulation's wetness state, not wall-clock time; software rendering can slow frames.
-  await page.waitForFunction(() => typeof islakS === 'number' && islakS >= 0.9, undefined, {timeout:180000});
-  const wetState = await page.evaluate(() => ({
-    wetness:typeof islakS !== 'undefined' ? islakS : null,
-    rain:typeof yagS !== 'undefined' ? yagS : null,
-    road:typeof yolMat !== 'undefined' ? yolMat.roughness : null,
-    intersection:typeof kavsakMat !== 'undefined' ? kavsakMat.roughness : null,
-    simTime:typeof havaZamani !== 'undefined' ? havaZamani : null
-  }));
-  const wetRoadRoughness = wetState.road;
-  const wetIntersectionRoughness = wetState.intersection;
+  await page.waitForFunction(() => { const s=window.sehirHavaDurumuDurum?.(); return !!s && s.wetness >= 0.9 && s.roadRoughness < 0.4; }, undefined, {timeout:180000});
+  const wetState = await page.evaluate(() => window.sehirHavaDurumuDurum?.() || null);
+  const wetRoadRoughness = wetState?.roadRoughness;
+  const wetIntersectionRoughness = wetState?.intersectionRoughness;
   check('Rain wets road to stable level', typeof wetRoadRoughness === 'number' && wetRoadRoughness < 0.4 && wetState.wetness >= 0.9, JSON.stringify(wetState));
   check('Intersection asphalt also becomes wet', typeof wetIntersectionRoughness === 'number' && Math.abs(wetIntersectionRoughness-wetRoadRoughness)<0.0001, JSON.stringify(wetState));
   await page.keyboard.press('Escape');
@@ -169,18 +163,12 @@ try {
   await page.locator('#ayarEkran .geri').click();
   await page.locator('#baslaBtn').click();
   await page.waitForFunction(() => window.oyunDurduMu?.() === false, {timeout:30000});
-  await page.waitForFunction(() => typeof yagS === 'number' && yagS < 0.05, undefined, {timeout:120000});
-  const wetnessAfterRainStops = await page.evaluate(() => islakS);
-  await page.waitForFunction(previous => typeof islakS === 'number' && islakS <= previous - 0.015, wetnessAfterRainStops, {timeout:120000});
-  const dryState = await page.evaluate(() => ({
-    wetness:typeof islakS !== 'undefined' ? islakS : null,
-    rain:typeof yagS !== 'undefined' ? yagS : null,
-    road:typeof yolMat !== 'undefined' ? yolMat.roughness : null,
-    intersection:typeof kavsakMat !== 'undefined' ? kavsakMat.roughness : null,
-    simTime:typeof havaZamani !== 'undefined' ? havaZamani : null
-  }));
-  const dryRoadRoughness = dryState.road;
-  const dryIntersectionRoughness = dryState.intersection;
+  await page.waitForFunction(() => { const s=window.sehirHavaDurumuDurum?.(); return !!s && s.rain < 0.05; }, undefined, {timeout:120000});
+  const wetnessAfterRainStops = await page.evaluate(() => window.sehirHavaDurumuDurum?.().wetness);
+  await page.waitForFunction(previous => { const s=window.sehirHavaDurumuDurum?.(); return !!s && s.wetness <= previous - 0.015; }, wetnessAfterRainStops, {timeout:120000});
+  const dryState = await page.evaluate(() => window.sehirHavaDurumuDurum?.() || null);
+  const dryRoadRoughness = dryState?.roadRoughness;
+  const dryIntersectionRoughness = dryState?.intersectionRoughness;
   check('Wetness fades gradually after rain stops', dryState.wetness < wetState.wetness && dryRoadRoughness > wetRoadRoughness && dryRoadRoughness < 0.42, JSON.stringify({wetState,dryState}));
   check('Intersection keeps the same drying response', typeof dryIntersectionRoughness === 'number' && Math.abs(dryIntersectionRoughness-dryRoadRoughness)<0.0001, JSON.stringify(dryState));
   await page.screenshot({path:path.join(OUT,'05-post-rain-road.png'),fullPage:false});
@@ -203,7 +191,7 @@ try {
   const report = {
     ok:failures.length===0,
     appRoot:ROOT,
-    version:'28',
+    version:'29',
     initial,
     speedAfterDrive,
     startState,
