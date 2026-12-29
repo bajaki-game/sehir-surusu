@@ -1,0 +1,43 @@
+name: Browser smoke test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare game runtime from installer package
+        run: |
+          unzip -q Sehir_Surusu_Kurulum.zip -d /tmp/sehir-surusu-installer
+          test -f /tmp/sehir-surusu-installer/app/three.min.js
+          cp oyun.html /tmp/sehir-surusu-installer/app/oyun.html
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Launch and play-test the game
+        env:
+          APP_DIR: /tmp/sehir-surusu-installer/app
+          TEST_OUTPUT_DIR: test-results
+        run: node tests/browser-smoke.mjs
+      - name: Upload browser screenshots and test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sehir-surusu-browser-test-results
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7

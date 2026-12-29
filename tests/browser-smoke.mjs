@@ -1,0 +1,173 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const ROOT = process.env.APP_DIR || process.cwd();
+const OUT = process.env.TEST_OUTPUT_DIR || path.resolve('test-results');
+fs.mkdirSync(OUT, { recursive: true });
+const failures = [];
+const checks = [];
+const pageErrors = [];
+const consoleErrors = [];
+const failedLocalRequests = [];
+
+function check(name, ok, details = '') {
+  checks.push({ name, ok: Boolean(ok), details });
+  if (!ok) failures.push(name + (details ? ': ' + details : ''));
+}
+function mime(file) {
+  const ext = path.extname(file).toLowerCase();
+  return ({'.html':'text/html','.js':'text/javascript','.json':'application/json','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.woff2':'font/woff2'})[ext] || 'application/octet-stream';
+}
+const server = http.createServer((req,res) => {
+  let pathname;
+  try { pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname); }
+  catch { res.writeHead(400).end('Bad request'); return; }
+  const target = path.resolve(ROOT, '.' + pathname);
+  if (!target.startsWith(path.resolve(ROOT) + path.sep) && target !== path.resolve(ROOT)) {
+    res.writeHead(403).end('Forbidden'); return;
+  }
+  fs.stat(target, (err, stat) => {
+    if (err || !stat.isFile()) { res.writeHead(404).end('Not found'); return; }
+    res.writeHead(200, {'content-type':mime(target),'cache-control':'no-store'});
+    fs.createReadStream(target).pipe(res);
+  });
+});
+await new Promise((resolve,reject) => {
+  server.once('error',reject);
+  server.listen(4173,'127.0.0.1',resolve);
+});
+
+let browser;
+try {
+  browser = await chromium.launch({
+    headless: true,
+    args: [
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      '--enable-webgl',
+      '--ignore-gpu-blocklist',
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader'
+    ]
+  });
+  const context = await browser.newContext({ viewport:{width:1440,height:900}, deviceScaleFactor:1 });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30000);
+  page.on('pageerror', e => pageErrors.push(String(e && e.stack || e)));
+  page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+  page.on('requestfailed', r => {
+    if (r.url().startsWith('http://127.0.0.1:4173/')) failedLocalRequests.push({url:r.url(),error:r.failure()?.errorText||'unknown'});
+  });
+
+  const response = await page.goto('http://127.0.0.1:4173/oyun.html', {waitUntil:'domcontentloaded',timeout:120000});
+  check('HTML responds successfully', response && response.status() === 200, String(response?.status()));
+  await page.waitForSelector('#menu #baslaBtn', {state:'visible',timeout:120000});
+  await page.waitForFunction(() => !!window.THREE && document.querySelector('canvas')?.width > 0, {timeout:120000});
+  await page.screenshot({path:path.join(OUT,'01-main-menu.png'),fullPage:false});
+  const initial = await page.evaluate(() => ({
+    title:document.title,
+    version:document.querySelector('#surumYazi')?.textContent || '',
+    threeRevision:window.THREE?.REVISION || '',
+    canvasCount:document.querySelectorAll('canvas').length,
+    canvasWidth:document.querySelector('canvas')?.width || 0,
+    canvasHeight:document.querySelector('canvas')?.height || 0,
+    gfxActive:window.SEHIR_GFX?.active ?? null,
+    gfxError:window.SEHIR_GFX?.error ?? null,
+    graphics:window.SEHIR_GFX?.systems || null
+  }));
+  check('Three.js loads', !!initial.threeRevision, JSON.stringify(initial));
+  check('WebGL canvas created', initial.canvasCount >= 2 && initial.canvasWidth > 0 && initial.canvasHeight > 0, JSON.stringify(initial));
+  check('Main menu version matches release', initial.version === 'Sürüm 27', initial.version);
+  check('Graphics module initializes', initial.gfxActive === true, JSON.stringify({active:initial.gfxActive,error:initial.gfxError,systems:initial.graphics}));
+
+  await page.locator('#ayarBtn').click();
+  await page.locator('#ayarEkran').waitFor({state:'visible'});
+  await page.locator('#havaSecim [data-h="yagmur"]').click();
+  const rainMode = await page.evaluate(() => window.havaModuAl?.() || '');
+  const storedRain = await page.evaluate(() => localStorage.getItem('sehirSurusuHava'));
+  check('Settings screen opens', await page.locator('#ayarEkran').isVisible());
+  check('Rain mode selection works', rainMode === 'yagmur' && storedRain === 'yagmur', JSON.stringify({rainMode,storedRain}));
+  await page.locator('#ayarEkran .geri').click();
+
+  await page.locator('#garajBtn').click();
+  await page.locator('#garajEkran').waitFor({state:'visible'});
+  await page.screenshot({path:path.join(OUT,'02-garage.png'),fullPage:false});
+  const carListText = (await page.locator('#arabaListe').innerText()).trim();
+  check('Garage opens with car list', carListText.length > 0, carListText.slice(0,160));
+  await page.locator('#sekmeler button[data-s="gorunus"]').click();
+  const appearanceVisible = await page.locator('#garajPanel .bolum[data-s="gorunus"]').evaluate(el => getComputedStyle(el).display !== 'none');
+  check('Garage appearance tab opens', appearanceVisible);
+  await page.screenshot({path:path.join(OUT,'03-garage-appearance.png'),fullPage:false});
+  await page.locator('#garajTuslar .geri').click();
+  await page.locator('#anaEkran').waitFor({state:'visible'});
+
+  await page.locator('#baslaBtn').click();
+  await page.waitForFunction(() => window.oyunDurduMu?.() === false, {timeout:30000});
+  await page.keyboard.down('w');
+  await page.waitForTimeout(2200);
+  await page.keyboard.up('w');
+  const speedAfterDrive = await page.locator('#speedDisplay').innerText();
+  const speedValue = Number(String(speedAfterDrive).replace(',','.').replace(/[^\d.-]/g,''));
+  check('Game starts and unpauses', await page.evaluate(() => window.oyunDurduMu?.() === false));
+  check('W key produces movement', Number.isFinite(speedValue) && speedValue > 0, 'speed display: ' + speedAfterDrive);
+  await page.keyboard.press('c');
+  await page.keyboard.press('r');
+  await page.screenshot({path:path.join(OUT,'04-driving.png'),fullPage:false});
+
+  await page.waitForTimeout(15000);
+  const wetRoadRoughness = await page.evaluate(() => typeof yolMat !== 'undefined' ? yolMat.roughness : null);
+  check('Wet road becomes reflective/smooth', typeof wetRoadRoughness === 'number' && wetRoadRoughness < 0.5, 'road roughness: ' + wetRoadRoughness);
+  await page.keyboard.press('Escape');
+  await page.locator('#ayarBtn').click();
+  await page.locator('#havaSecim [data-h="acik"]').click();
+  await page.locator('#ayarEkran .geri').click();
+  await page.locator('#baslaBtn').click();
+  await page.waitForFunction(() => window.oyunDurduMu?.() === false, {timeout:30000});
+  await page.waitForTimeout(14000);
+  const dryRoadRoughness = await page.evaluate(() => typeof yolMat !== 'undefined' ? yolMat.roughness : null);
+  check('Wetness fades gradually after rain stops', typeof dryRoadRoughness === 'number' && dryRoadRoughness < 0.4 && dryRoadRoughness >= wetRoadRoughness, 'wet=' + wetRoadRoughness + ', after-clear=' + dryRoadRoughness);
+  await page.screenshot({path:path.join(OUT,'05-post-rain-road.png'),fullPage:false});
+
+  await page.keyboard.press('Escape');
+  check('ESC returns to menu', !(await page.locator('#menu').evaluate(el => el.classList.contains('gizli'))));
+  const storedClear = await page.evaluate(() => localStorage.getItem('sehirSurusuHava'));
+  check('Weather choice persists', storedClear === 'acik', storedClear || 'null');
+  await page.reload({waitUntil:'domcontentloaded',timeout:120000});
+  await page.waitForSelector('#menu #baslaBtn', {state:'visible',timeout:120000});
+  const persistedAfterReload = await page.evaluate(() => ({
+    weather:localStorage.getItem('sehirSurusuHava'),
+    mode:window.havaModuAl?.() || ''
+  }));
+  check('Weather setting survives reload', persistedAfterReload.weather === 'acik' && persistedAfterReload.mode === 'acik', JSON.stringify(persistedAfterReload));
+
+  check('No uncaught JavaScript exceptions', pageErrors.length === 0, pageErrors.join('\n').slice(0,4000));
+  check('No missing local runtime assets', failedLocalRequests.length === 0, JSON.stringify(failedLocalRequests));
+  const report = {
+    ok:failures.length===0,
+    appRoot:ROOT,
+    version:'27',
+    initial,
+    speedAfterDrive,
+    wetRoadRoughness,
+    dryRoadRoughness,
+    checks,
+    failures,
+    pageErrors,
+    consoleErrors,
+    failedLocalRequests
+  };
+  fs.writeFileSync(path.join(OUT,'report.json'),JSON.stringify(report,null,2));
+  console.log(JSON.stringify(report,null,2));
+  if (failures.length) process.exitCode=1;
+} catch (error) {
+  const report = {ok:false,fatal:String(error?.stack||error),checks,failures,pageErrors,consoleErrors,failedLocalRequests};
+  fs.writeFileSync(path.join(OUT,'report.json'),JSON.stringify(report,null,2));
+  console.error(JSON.stringify(report,null,2));
+  process.exitCode=1;
+} finally {
+  if (browser) await browser.close();
+  await new Promise(resolve => server.close(resolve));
+}
