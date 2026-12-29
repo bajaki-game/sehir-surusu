@@ -65,21 +65,21 @@ try {
   const response = await page.goto('http://127.0.0.1:4173/oyun.html', {waitUntil:'domcontentloaded',timeout:120000});
   check('HTML responds successfully', response && response.status() === 200, String(response?.status()));
   await page.waitForSelector('#menu #baslaBtn', {state:'visible',timeout:120000});
-  await page.waitForFunction(() => !!window.THREE && document.querySelector('canvas')?.width > 0, undefined, {timeout:120000});
+  await page.waitForFunction(() => !document.querySelector('#yukleme'), undefined, {timeout:120000});
+  await page.waitForFunction(() => !!window.THREE && Array.from(document.querySelectorAll('canvas')).some(c => c.id !== 'harita' && c.width > 500 && c.height > 300), undefined, {timeout:120000});
   await page.screenshot({path:path.join(OUT,'01-main-menu.png'),fullPage:false});
   const initial = await page.evaluate(() => ({
     title:document.title,
     version:document.querySelector('#surumYazi')?.textContent || '',
     threeRevision:window.THREE?.REVISION || '',
     canvasCount:document.querySelectorAll('canvas').length,
-    canvasWidth:document.querySelector('canvas')?.width || 0,
-    canvasHeight:document.querySelector('canvas')?.height || 0,
+    mainCanvas:(() => { const c=Array.from(document.querySelectorAll('canvas')).find(x=>x.id!=='harita'&&x.width>500&&x.height>300); return c?{width:c.width,height:c.height}:null; })(),
     gfxActive:window.SEHIR_GFX?.active ?? null,
     gfxError:window.SEHIR_GFX?.error ?? null,
     graphics:window.SEHIR_GFX?.systems || null
   }));
   check('Three.js loads', !!initial.threeRevision, JSON.stringify(initial));
-  check('WebGL canvas created', initial.canvasCount >= 2 && initial.canvasWidth > 0 && initial.canvasHeight > 0, JSON.stringify(initial));
+  check('WebGL canvas created', initial.canvasCount >= 2 && !!initial.mainCanvas, JSON.stringify(initial));
   check('Main menu version matches release', initial.version === 'Sürüm 27', initial.version);
   check('Graphics module initializes', initial.gfxActive === true, JSON.stringify({active:initial.gfxActive,error:initial.gfxError,systems:initial.graphics}));
 
@@ -98,7 +98,7 @@ try {
   const carListText = (await page.locator('#arabaListe').innerText()).trim();
   check('Garage opens with car list', carListText.length > 0, carListText.slice(0,160));
   await page.locator('#sekmeler button[data-s="gorunus"]').click();
-  const appearanceVisible = await page.locator('#garajPanel .bolum[data-s="gorunus"]').evaluate(el => getComputedStyle(el).display !== 'none');
+  const appearanceVisible = await page.locator('#garajPanel .bolum[data-s~="gorunus"]').evaluate(el => getComputedStyle(el).display !== 'none');
   check('Garage appearance tab opens', appearanceVisible);
   await page.screenshot({path:path.join(OUT,'03-garage-appearance.png'),fullPage:false});
   await page.locator('#garajTuslar .geri').click();
@@ -137,6 +137,7 @@ try {
   check('Weather choice persists', storedClear === 'acik', storedClear || 'null');
   await page.reload({waitUntil:'domcontentloaded',timeout:120000});
   await page.waitForSelector('#menu #baslaBtn', {state:'visible',timeout:120000});
+  await page.waitForFunction(() => !document.querySelector('#yukleme'), undefined, {timeout:120000});
   const persistedAfterReload = await page.evaluate(() => ({
     weather:localStorage.getItem('sehirSurusuHava'),
     mode:window.havaModuAl?.() || ''
