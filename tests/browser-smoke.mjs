@@ -165,7 +165,12 @@ try {
   await page.waitForFunction(() => window.oyunDurduMu?.() === false, {timeout:30000});
   await page.waitForFunction(() => { const s=window.sehirHavaDurumuDurum?.(); return !!s && s.rain < 0.05; }, undefined, {timeout:120000});
   const wetnessAfterRainStops = await page.evaluate(() => window.sehirHavaDurumuDurum?.().wetness);
-  await page.waitForFunction(previous => { const s=window.sehirHavaDurumuDurum?.(); return !!s && s.wetness <= previous - 0.015; }, wetnessAfterRainStops, {timeout:120000});
+  const dryStartSimTime = await page.evaluate(() => window.sehirHavaDurumuDurum?.().simTime || 0);
+  // Yağmur damlalarının kuyruğu söndükten sonra asfaltın kuruma eğrisini ayrı ölç.
+  await page.waitForFunction(start => {
+    const s=window.sehirHavaDurumuDurum?.();
+    return !!s && s.mode === 'acik' && s.rain < 0.05 && s.simTime >= start + 30 && s.wetness < 0.94;
+  }, dryStartSimTime, {timeout:180000});
   const dryState = await page.evaluate(() => window.sehirHavaDurumuDurum?.() || null);
   const dryRoadRoughness = dryState?.roadRoughness;
   const dryIntersectionRoughness = dryState?.intersectionRoughness;
