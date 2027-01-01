@@ -3786,20 +3786,139 @@ const OzelArabalar = (() => {
             return MAHALLE_ADLARI[bolge(x) * 3 + bolge(z)];
         }
 
+        // ---------------- Şehir dışı: çevre yolu, göl, tarlalar, dağlar ----------------
+        const CEVRE = 1000;                              // dört ana yolun uçlarını birleştiren çevre yolu
+        for (const s of [-1, 1]) {
+            // köşelerde ve kavşaklarda üst üste binmemesi için yol parçalara bölünür
+            for (const t of [-1, 1]) {
+                const orta = t * CEVRE / 2, boy = CEVRE - YOL;
+                yolEkle(s * CEVRE, orta, boy, false);
+                yolEkle(orta, s * CEVRE, boy, true);
+            }
+        }
+        const cevreKavsak = [];
+        for (const x of [-CEVRE, 0, CEVRE]) for (const z of [-CEVRE, 0, CEVRE]) {
+            if (!x && !z) continue;
+            cevreKavsak.push({ x, y: 0.03, z });
+            yolKutular.push({ x1: x - YOL / 2, x2: x + YOL / 2, z1: z - YOL / 2, z2: z + YOL / 2 });
+        }
+        cokluNesne(kavsakGeo, kavsakMesh.material, cevreKavsak).userData.yatayYuzey = true;
+
+        const GOL = { x: 855, z: 855 };
+        const golYaricapi = a => 100 + 13 * Math.sin(a * 3 + 1) + 7 * Math.sin(a * 5 + 2.5);
+        const golde = (x, z, pay) => Math.hypot(x - GOL.x, z - GOL.z) < golYaricapi(Math.atan2(z - GOL.z, x - GOL.x)) + pay;
+        function golSekli(pay, y, malzeme) {
+            const sekil = new THREE.Shape();
+            for (let i = 0; i <= 72; i++) {
+                const a = i / 72 * Math.PI * 2, r = golYaricapi(a) + pay;
+                // Shape düzlemi yatırılınca y ekseni -z olur
+                sekil[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, -Math.sin(a) * r);
+            }
+            const geo = new THREE.ShapeGeometry(sekil);
+            geo.rotateX(-Math.PI / 2);
+            const m = new THREE.Mesh(geo, malzeme);
+            m.position.set(GOL.x, y, GOL.z);
+            m.userData.yatayYuzey = true;
+            scene.add(m);
+        }
+        golSekli(13, 0.05, new THREE.MeshLambertMaterial({ color: 0xd9c592 }));
+        golSekli(0, 0.1, new THREE.MeshStandardMaterial({ color: 0x2b78a8, roughness: 0.12, metalness: 0.35 }));
+        // Suya girilmesin: gölü şeritler halinde kaplayan alçak engeller
+        for (let z = GOL.z - 124; z < GOL.z + 124; z += 4) {
+            let bas = null;
+            for (let x = GOL.x - 128; x <= GOL.x + 128; x += 4) {
+                const su = golde(x + 2, z + 2, -1);
+                if (su && bas === null) bas = x;
+                if (!su && bas !== null) { binaKutular.push({ x1: bas, x2: x, z1: z, z2: z + 4, alcak: true, su: true }); bas = null; }
+            }
+        }
+
+        {
+            const tarlaRnd = Mahalle.rasgele(4711), renkler = [0xc9a94e, 0x8a6a42, 0x9cbb4a, 0x6f9e3a, 0xb7893f];
+            const malzemeler = renkler.map(color => new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+            const yerler = renkler.map(() => []), dolu = [];
+            for (let i = 0; i < 400 && dolu.length < 60; i++) {
+                const x = tarlaRnd.ara(-960, 960), z = tarlaRnd.ara(-960, 960);
+                const sx = tarlaRnd.ara(30, 70), sz = tarlaRnd.ara(30, 70), renk = tarlaRnd.tam(0, renkler.length - 1);
+                if (Math.abs(x) < SEHIR + 60 && Math.abs(z) < SEHIR + 60) continue;
+                if (Math.abs(x) < sx / 2 + 16 || Math.abs(z) < sz / 2 + 16) continue;
+                if (golde(x, z, 70) || dolu.some(d => Math.abs(d.x - x) < (d.sx + sx) / 2 + 6 && Math.abs(d.z - z) < (d.sz + sz) / 2 + 6)) continue;
+                dolu.push({ x, z, sx, sz });
+                yerler[renk].push({ x, y: 0.04, z, sx, sz });
+            }
+            const tarlaGeo = new THREE.PlaneGeometry(1, 1);
+            tarlaGeo.rotateX(-Math.PI / 2);
+            yerler.forEach((liste, i) => { const m = cokluNesne(tarlaGeo, malzemeler[i], liste); if (m) m.userData.yatayYuzey = true; });
+            var tarlalar = dolu;
+        }
+
+        // Ufuktaki sıradağlar: kamerayla birlikte gider, rengi sis rengine (gündüz/gece/hava) uyar
+        function dagHalkasi(yaricap, tabanY, boy, koyuluk, faz) {
+            const N = 144, konum = [], renk = [], sira = [];
+            for (let i = 0; i <= N; i++) {
+                const a = i / N * Math.PI * 2;
+                const h = boy * (0.55 + 0.25 * Math.sin(a * 5 + faz) + 0.13 * Math.sin(a * 13 + faz * 2) + 0.07 * Math.sin(a * 29 + faz * 3));
+                const x = Math.cos(a) * yaricap, z = Math.sin(a) * yaricap;
+                konum.push(x, tabanY, z, x, h, z);
+                renk.push(1, 1, 1, koyuluk, koyuluk, koyuluk * 1.05);
+                if (i < N) { const k = i * 2; sira.push(k, k + 1, k + 2, k + 2, k + 1, k + 3); }
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(konum, 3));
+            geo.setAttribute('color', new THREE.Float32BufferAttribute(renk, 3));
+            geo.setIndex(sira);
+            const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide, toneMapped: false }));
+            m.frustumCulled = false;
+            m.onBeforeRender = (r, sahne, kam) => {
+                const olcek = kam.far * 0.9 / 600;
+                m.material.color.copy(sahne.fog ? sahne.fog.color : sahne.background);
+                m.matrixWorld.makeScale(olcek, olcek, olcek).setPosition(kam.position.x, 0, kam.position.z);
+            };
+            scene.add(m);
+        }
+        dagHalkasi(600, -10, 105, 0.74, 1.3);
+        dagHalkasi(570, -10, 62, 0.6, 4.1);
+
         // ---------------- Şehir dışındaki ağaçlar ----------------
         {
-            const parcalar = [[], [], [], []];
-            for (let i = 0; i < 520; i++) {
-                const x = sehirRnd.ara(-1100, 1100), z = sehirRnd.ara(-1100, 1100);
-                const tip = sehirRnd.sec(['yuvarlak', 'yuvarlak', 'selvi', 'cinar']), olcek = sehirRnd.ara(0.9, 1.7);
-                if (Math.abs(x) < SEHIR + 22 && Math.abs(z) < SEHIR + 22) continue;
-                if (Math.abs(x) < 14 || Math.abs(z) < 14) continue;
-                parcalar[(x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)].push([x, z, tip, olcek, i + 1]);
+            const parcalar = new Map();                  // 250 m'lik karolar: görünmeyen karolar çizilmez
+            let sira = 0;
+            const dik = (x, z, tip, olcek) => {
+                sira++;
+                if (Math.abs(x) < SEHIR + 22 && Math.abs(z) < SEHIR + 22) return;
+                if (Math.abs(x) < 14 || Math.abs(z) < 14) return;
+                if (Math.abs(Math.abs(x) - CEVRE) < 14 || Math.abs(Math.abs(z) - CEVRE) < 14) return;
+                if (golde(x, z, 18) || tarlalar.some(t => Math.abs(x - t.x) < t.sx / 2 + 3 && Math.abs(z - t.z) < t.sz / 2 + 3)) return;
+                const anahtar = Math.floor(x / 250) + ',' + Math.floor(z / 250);
+                if (!parcalar.has(anahtar)) parcalar.set(anahtar, []);
+                parcalar.get(anahtar).push([x, z, tip, olcek, sira]);
                 const r = (tip === 'cinar' ? 0.5 : 0.28) * olcek;
                 agaclar.push({ x, z, r });
                 binaKutular.push({ x1: x - r, x2: x + r, z1: z - r, z2: z + r, alcak: true });
+            };
+            for (let i = 0; i < 520; i++) {
+                const x = sehirRnd.ara(-1100, 1100), z = sehirRnd.ara(-1100, 1100);
+                dik(x, z, sehirRnd.sec(['yuvarlak', 'yuvarlak', 'selvi', 'cinar']), sehirRnd.ara(0.9, 1.7));
             }
-            for (const p of parcalar) if (p.length) mahalleMeshleri(Mahalle.agaclariCiz(p));
+            for (let i = 0; i < 70; i++) {               // göl kıyısı
+                const a = i / 70 * 6.283, r = golYaricapi(a) + sehirRnd.ara(20, 34);
+                dik(GOL.x + Math.cos(a) * r, GOL.z + Math.sin(a) * r, sehirRnd.sec(['selvi', 'cinar', 'yuvarlak']), sehirRnd.ara(0.9, 1.6));
+            }
+            for (let v = -980; v <= 980; v += 28) for (const s of [-1, 1]) {   // çevre yolu ağaçları
+                dik(s * (CEVRE - 18), v, 'selvi', 1.2);
+                dik(v, s * (CEVRE - 18), 'selvi', 1.2);
+            }
+            for (let k = 0; k < 44; k++) {               // ormanlar (şehrin dışında)
+                let mx, mz;
+                do { mx = sehirRnd.ara(-1100, 1100); mz = sehirRnd.ara(-1100, 1100); }
+                while (Math.abs(mx) < SEHIR + 60 && Math.abs(mz) < SEHIR + 60);
+                const tip = sehirRnd.sec(['selvi', 'yuvarlak', 'cinar']);
+                for (let i = 0; i < 38; i++) {
+                    const a = sehirRnd() * 6.283, r = Math.sqrt(sehirRnd()) * 55;
+                    dik(mx + Math.cos(a) * r, mz + Math.sin(a) * r, sehirRnd() < 0.8 ? tip : 'yuvarlak', sehirRnd.ara(0.8, 1.9));
+                }
+            }
+            for (const p of parcalar.values()) mahalleMeshleri(Mahalle.agaclariCiz(p));
         }
 
         // ===================== SOKAK LAMBALARI =====================
@@ -3920,7 +4039,7 @@ const OzelArabalar = (() => {
         }
 
         // ===================== ŞEHİR HARİTASI (bir kez çizilir) =====================
-        const HARITA_YARI = SEHIR + 60;
+        const HARITA_YARI = CEVRE + 30;
         const sehirHaritasi = document.createElement('canvas');
         {
             sehirHaritasi.width = sehirHaritasi.height = HARITA_YARI * 2;
@@ -3941,8 +4060,9 @@ const OzelArabalar = (() => {
                 }
             }
             for (const o of ozelBinalar) ciz(kare(o.x, o.z, BLOK / 2), '#9d978c');
+            for (const t of tarlalar) ciz({ x1: t.x - t.sx / 2, x2: t.x + t.sx / 2, z1: t.z - t.sz / 2, z2: t.z + t.sz / 2 }, '#b59c56');
             yolKutular.forEach(k => ciz(k, '#3a3a3d'));
-            binaKutular.forEach(k => { if (!k.alcak) ciz(k, '#eae3d5'); });
+            binaKutular.forEach(k => { if (k.su) ciz(k, '#2b78a8'); else if (!k.alcak) ciz(k, '#eae3d5'); });
             for (const b of mahalleBloklari) if (b.otopark) ciz(b.otopark, '#4b5663');
         }
 
